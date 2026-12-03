@@ -9,6 +9,8 @@ interface UsuarioRow {
   email: string;
   whatsapp: string;
   cnpj: string | null;
+  cep: string | null;
+  enderecoNumero: string | null;
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -18,7 +20,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   const linhas = await query<UsuarioRow>(
-    'SELECT nome, email, whatsapp, cnpj FROM bora_mei_core.usuarios WHERE id = $1 LIMIT 1',
+    `SELECT nome, email, whatsapp, cnpj, cep, endereco_numero AS "enderecoNumero"
+       FROM bora_mei_core.usuarios WHERE id = $1 LIMIT 1`,
     [usuario.usuarioId]
   );
 
@@ -32,6 +35,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     email: dados.email,
     whatsapp: dados.whatsapp,
     cnpj: dados.cnpj,
+    cep: dados.cep,
+    enderecoNumero: dados.enderecoNumero,
   });
 }
 
@@ -40,12 +45,34 @@ interface AtualizarUsuarioBody {
   email?: unknown;
   whatsapp?: unknown;
   cnpj?: unknown;
+  cep?: unknown;
+  enderecoNumero?: unknown;
 }
 
 const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
- * Atualiza e-mail, WhatsApp e CNPJ do usuário logado. Exige a senha atual no
+ * O CEP do cadastro define o município do MEI nas notas fiscais (NFS-e e
+ * NF-e): um CEP inexistente trava a emissão. Por isso, quando o CEP muda, ele
+ * é conferido no ViaCEP antes de salvar. null = ViaCEP fora do ar.
+ */
+async function cepExiste(cep: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.status === 400) return false;
+    if (!res.ok) return null;
+    const dados: { erro?: unknown; ibge?: unknown } = await res.json();
+    return !dados.erro && typeof dados.ibge === 'string' && /^\d{7}$/.test(dados.ibge);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Atualiza e-mail, WhatsApp, CNPJ, CEP e número do endereço do usuário logado. Exige a senha atual no
  * corpo (mesma verificação por bcrypt do login) — sem isso, uma sessão
  * roubada seria suficiente para trocar o e-mail/WhatsApp de contato de outra
  * pessoa, sem nunca ter tido acesso à senha dela.
@@ -92,13 +119,36 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   }
   const cnpj = cnpjDigitos || null;
 
-  const linhaSenha = await query<{ senha_hash: string | null }>(
-    'SELECT senha_hash FROM bora_mei_core.usuarios WHERE id = $1 LIMIT 1',
+  const cep = typeof body.cep === 'string' ? body.cep.replace(/\D/g, '') : '';
+  if (cep.length !== 8) {
+    return NextResponse.json({ mensagem: 'Informe um CEP válido (8 dígitos).' }, { status: 400 });
+  }
+  const enderecoNumero =
+    typeof body.enderecoNumero === 'string' ? body.enderecoNumero.trim().slice(0, 50) || null : null;
+
+  const linhaSenha = await query<{ senha_hash: string | null; cep: string | null }>(
+    'SELECT senha_hash, cep FROM bora_mei_core.usuarios WHERE id = $1 LIMIT 1',
     [usuario.usuarioId]
   );
   const senhaHash = linhaSenha[0]?.senha_hash;
   if (!senhaHash || !(await bcrypt.compare(senhaAtual, senhaHash))) {
     return NextResponse.json({ mensagem: 'Senha atual incorreta.' }, { status: 401 });
+  }
+
+  if (cep !== linhaSenha[0]?.cep) {
+    const existe = await cepExiste(cep);
+    if (existe === false) {
+      return NextResponse.json(
+        { mensagem: 'Não encontramos esse CEP. Confira os números e tente de novo.', codigo: 'CEP_INEXISTENTE' },
+        { status: 400 }
+      );
+    }
+    if (existe === null) {
+      return NextResponse.json(
+        { mensagem: 'Não conseguimos confirmar o CEP agora. Tente de novo em alguns minutos.' },
+        { status: 503 }
+      );
+    }
   }
 
   const emailEmUso = await query<{ id: number }>(
@@ -126,9 +176,9 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   try {
     await query(
       `UPDATE bora_mei_core.usuarios
-       SET email = $1, whatsapp = $2, cnpj = $3, updated_at = NOW()
-       WHERE id = $4`,
-      [email, whatsapp, cnpj, usuario.usuarioId]
+       SET email = $1, whatsapp = $2, cnpj = $3, cep = $4, endereco_numero = $5, updated_at = NOW()
+       WHERE id = $6`,
+      [email, whatsapp, cnpj, cep, enderecoNumero, usuario.usuarioId]
     );
   } catch (erro) {
     // usuarios.email tem UNIQUE no banco (whatsapp não) — o SELECT acima já
@@ -143,5 +193,5 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     throw erro;
   }
 
-  return NextResponse.json({ sucesso: true, email, whatsapp, cnpj });
+  return NextResponse.json({ sucesso: true, email, whatsapp, cnpj, cep, enderecoNumero });
 }

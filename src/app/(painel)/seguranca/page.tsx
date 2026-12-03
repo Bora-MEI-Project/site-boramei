@@ -9,6 +9,14 @@ interface Perfil {
   email: string;
   whatsapp: string;
   cnpj: string | null;
+  cep: string | null;
+  enderecoNumero: string | null;
+}
+
+/** Máscara progressiva de CEP: "50610060" -> "50610-060" */
+function formatarCepInput(raw: string): string {
+  const v = raw.replace(/\D/g, "").slice(0, 8);
+  return v.length > 5 ? `${v.slice(0, 5)}-${v.slice(5)}` : v;
 }
 
 /** Máscara progressiva de telefone enquanto o usuário digita: "81999998888" -> "(81) 99999-8888" */
@@ -41,6 +49,10 @@ export default function SegurancaPage() {
   const [email, setEmail] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [cnpj, setCnpj] = useState("");
+  const [cep, setCep] = useState("");
+  const [enderecoNumero, setEnderecoNumero] = useState("");
+  // Prévia do endereço do CEP (ViaCEP), só para o usuário conferir antes de salvar.
+  const [cepInfo, setCepInfo] = useState<{ cep: string; texto: string | null; erro: boolean } | null>(null);
   const [senhaContato, setSenhaContato] = useState("");
   const [enviandoContato, setEnviandoContato] = useState(false);
   const [erroContato, setErroContato] = useState<string | null>(null);
@@ -69,6 +81,8 @@ export default function SegurancaPage() {
       setEmail(data.email);
       setWhatsapp(formatarTelefoneInput(data.whatsapp));
       setCnpj(data.cnpj ? formatarCnpjInput(data.cnpj) : "");
+      setCep(data.cep ? formatarCepInput(data.cep) : "");
+      setEnderecoNumero(data.enderecoNumero ?? "");
       setCarregando(false);
     })();
 
@@ -76,6 +90,32 @@ export default function SegurancaPage() {
       cancelado = true;
     };
   }, [router]);
+
+  const cepDigitos = cep.replace(/\D/g, "");
+
+  useEffect(() => {
+    if (cepDigitos.length !== 8) return;
+    const controle = new AbortController();
+
+    fetch(`https://viacep.com.br/ws/${cepDigitos}/json/`, { signal: controle.signal })
+      .then((res) => (res.ok ? res.json() : { erro: true }))
+      .then((d: { erro?: unknown; logradouro?: string; bairro?: string; localidade?: string; uf?: string }) => {
+        if (d.erro) {
+          setCepInfo({ cep: cepDigitos, texto: null, erro: true });
+          return;
+        }
+        const rua = [d.logradouro, d.bairro].filter(Boolean).join(", ");
+        setCepInfo({ cep: cepDigitos, texto: `${rua ? `${rua} — ` : ""}${d.localidade}/${d.uf}`, erro: false });
+      })
+      .catch(() => {
+        // sem prévia (ViaCEP fora do ar ou requisição cancelada) — o servidor confere ao salvar
+      });
+
+    return () => controle.abort();
+  }, [cepDigitos]);
+
+  // a prévia só vale para o CEP que está digitado agora
+  const previaCep = cepInfo && cepInfo.cep === cepDigitos ? cepInfo : null;
 
   const salvarContato = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -87,7 +127,7 @@ export default function SegurancaPage() {
       const res = await fetch("/api/usuario", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ senhaAtual: senhaContato, email, whatsapp, cnpj }),
+        body: JSON.stringify({ senhaAtual: senhaContato, email, whatsapp, cnpj, cep, enderecoNumero }),
       });
 
       if (res.status === 401) {
@@ -163,13 +203,13 @@ export default function SegurancaPage() {
         </div>
         <div>
           <h1 className="text-xl font-bold tracking-tight">Segurança</h1>
-          <p className="text-sm text-gray-500">Dados de contato e senha de acesso</p>
+          <p className="text-sm text-gray-500">Dados da conta, endereço e senha de acesso</p>
         </div>
       </header>
 
       {/* Dados de contato */}
       <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
-        <h2 className="mb-1 text-sm font-semibold text-[#111827]">Dados de contato</h2>
+        <h2 className="mb-1 text-sm font-semibold text-[#111827]">Dados da conta</h2>
         <p className="mb-5 text-xs text-gray-500">
           Pra confirmar qualquer alteração aqui, informe sua senha atual.
         </p>
@@ -211,6 +251,40 @@ export default function SegurancaPage() {
               className="h-10 w-full rounded-lg border border-gray-300 px-3 text-sm outline-none transition focus:border-brand-purple focus:ring-2 focus:ring-brand-purple/20"
             />
           </label>
+
+          <div id="endereco" className="scroll-mt-6">
+            <div className="grid grid-cols-[1fr_7rem] gap-3">
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-gray-500">CEP do seu MEI</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={cep}
+                  onChange={(e) => setCep(formatarCepInput(e.target.value))}
+                  placeholder="00000-000"
+                  required
+                  disabled={enviandoContato}
+                  className="h-10 w-full rounded-lg border border-gray-300 px-3 text-sm outline-none transition focus:border-brand-purple focus:ring-2 focus:ring-brand-purple/20"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-gray-500">Número</span>
+                <input
+                  type="text"
+                  value={enderecoNumero}
+                  onChange={(e) => setEnderecoNumero(e.target.value.slice(0, 50))}
+                  placeholder="123"
+                  disabled={enviandoContato}
+                  className="h-10 w-full rounded-lg border border-gray-300 px-3 text-sm outline-none transition focus:border-brand-purple focus:ring-2 focus:ring-brand-purple/20"
+                />
+              </label>
+            </div>
+            <p className={`mt-1.5 text-xs ${previaCep?.erro ? "text-red-600" : "text-gray-500"}`}>
+              {previaCep?.erro
+                ? "Não encontramos esse CEP. Confira os números."
+                : previaCep?.texto ?? "É o endereço do seu CNPJ. Ele define a cidade que aparece nas suas notas fiscais."}
+            </p>
+          </div>
 
           <label className="block border-t border-gray-100 pt-4">
             <span className="mb-1 block text-xs font-medium text-gray-500">Sua senha atual</span>

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, MessageCircle, IdCard, CreditCard, Activity } from "lucide-react";
 import StatusBadge from "@/components/admin/StatusBadge";
+import ImportarCertificado from "@/components/admin/ImportarCertificado";
 import { obterUsuario } from "@/lib/admin/usuarios";
 import {
   formatarCentavos,
@@ -15,7 +16,8 @@ import {
 // ─────────────────────────────────────────────────────────────
 // /admin/usuarios/[id] — ficha completa de um usuário: cadastro, assinatura
 // (dados gravados pelo n8n em usuarios) e uso do produto (WhatsApp,
-// Financeiro, NFS-e). Só leitura.
+// Financeiro, NFS-e) e o certificado digital, que dá para importar daqui
+// (src/components/admin/ImportarCertificado.tsx).
 // ─────────────────────────────────────────────────────────────
 
 interface Campo {
@@ -89,12 +91,6 @@ export default async function AdminUsuarioDetalhePage({ params }: { params: Prom
     { label: "Último lançamento", valor: formatarDataIso(u.ultimoLancamento) },
     { label: "Meta de faturamento", valor: formatarReais(u.metaFaturamentoMensal) },
     { label: "NFS-e emitidas", valor: String(u.totalNfse) },
-    {
-      label: "Certificado digital",
-      valor: u.certificadoStatus
-        ? `${u.certificadoStatus}, válido até ${formatarDataIso(u.certificadoValidoAte)}`
-        : null,
-    },
   ];
 
   return (
@@ -132,6 +128,21 @@ export default async function AdminUsuarioDetalhePage({ params }: { params: Prom
       <div className="grid gap-6 lg:grid-cols-2">
         <Secao titulo="Cadastro" icone={IdCard} campos={cadastro} />
         <Secao titulo="Assinatura" icone={CreditCard} campos={assinatura} />
+        <div className="lg:col-span-2">
+          <ImportarCertificado
+            usuarioId={u.id}
+            cnpjUsuario={u.cnpj}
+            atual={
+              u.certificadoStatus
+                ? {
+                    status: u.certificadoStatus,
+                    validoAte: u.certificadoValidoAte,
+                    enviadoEm: u.certificadoEnviadoEm,
+                  }
+                : null
+            }
+          />
+        </div>
         <div className="lg:col-span-2">
           <Secao titulo="Uso do produto" icone={Activity} campos={uso} />
         </div>

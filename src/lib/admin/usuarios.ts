@@ -241,6 +241,8 @@ export interface UsuarioDetalhe {
   certificadoStatus: string | null;
   /** "YYYY-MM-DD" (coluna DATE) */
   certificadoValidoAte: string | null;
+  /** "DD/MM/YYYY HH24:MI" (Brasília) */
+  certificadoEnviadoEm: string | null;
 
   perfilWhatsapp: boolean;
   onboardingCompleto: boolean | null;
@@ -300,6 +302,7 @@ export async function obterUsuario(id: number): Promise<UsuarioDetalhe | null> {
        (SELECT count(*)::int FROM bora_mei_core.nfse_emitidas n WHERE n.usuario_id = u.id) AS "totalNfse",
        cert.status AS "certificadoStatus",
        cert.valido_ate AS "certificadoValidoAte",
+       to_char(cert.data_upload AT TIME ZONE 'America/Sao_Paulo', ${FORMATO_DATA_HORA}) AS "certificadoEnviadoEm",
 
        EXISTS (SELECT 1 FROM perfis) AS "perfilWhatsapp",
        (SELECT bool_or(onboarding_complete) FROM perfis) AS "onboardingCompleto",
@@ -312,7 +315,7 @@ export async function obterUsuario(id: number): Promise<UsuarioDetalhe | null> {
      FROM bora_mei_core.usuarios u
      CROSS JOIN mensagens
      LEFT JOIN LATERAL (
-       SELECT c.status, c.valido_ate
+       SELECT c.status, c.valido_ate, c.data_upload
          FROM bora_mei_core.certificados_digitais c
         WHERE c.usuario_id = u.id
         ORDER BY c.criado_em DESC

@@ -1,0 +1,81 @@
+-- 0016_ponte_inversa_cartao.sql
+--
+-- Fase 3, rodada do Efí Webhook Pagamento: quando o 1º Pix do checkout é pago, o webhook
+-- desvincula o cartão de quem estava em teste no cartão (senão a rotina de cartão também
+-- cobraria: cobrança dupla). Agora ele faz isso em assinaturas, e a ponte assinaturas → usuarios
+-- (0015) precisa levar o card_id vazio para usuarios, que a cobrança de cartão ainda lê.
+--
+-- Única mudança em relação à 0015: card_id é copiado direto em vez de COALESCE(a.card_id, u.card_id).
+-- Seguro: na aplicação desta migration o cartão era idêntico nas duas tabelas para todos os clientes.
+
+CREATE OR REPLACE FUNCTION bora_mei_core.sincronizar_usuario_da_assinatura(p_usuario INTEGER)
+RETURNS INTEGER
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_n INTEGER;
+BEGIN
+  UPDATE bora_mei_core.usuarios u
+     SET status = CASE
+                    -- status antigo equivalente ao da assinatura: mantém (ex.: 'pendente', 'suspenso')
+                    WHEN u.status IS NOT NULL
+                     AND (CASE u.status
+                            WHEN 'ativo' THEN 'ativa'
+                            WHEN 'trial' THEN 'trial'
+                            WHEN 'aguardando_pagamento' THEN 'inadimplente'
+                            WHEN 'suspenso' THEN 'inadimplente'
+                            WHEN 'cancelado' THEN 'cancelada'
+                          END) IS NOT DISTINCT FROM a.status
+                     AND (a.status IS DISTINCT FROM 'inadimplente'
+                          OR (u.status = 'suspenso') = (a.proxima_cobranca IS NULL))
+                      THEN u.status
+                    WHEN a.status = 'ativa' THEN 'ativo'
+                    WHEN a.status = 'trial' THEN 'trial'
+                    WHEN a.status = 'inadimplente' AND a.proxima_cobranca IS NULL THEN 'suspenso'
+                    WHEN a.status = 'inadimplente' THEN 'aguardando_pagamento'
+                    WHEN a.status IS NULL THEN 'pendente'
+                    ELSE u.status
+                  END,
+         plano_ativo = CASE
+                         WHEN p.codigo IS NULL THEN u.plano_ativo
+                         WHEN (CASE WHEN u.plano_ativo ILIKE '%essencial%' THEN 'essencial'
+                                    WHEN u.plano_ativo ILIKE '%b_sico%' THEN 'basico' END) = p.codigo
+                           THEN u.plano_ativo
+                         WHEN p.codigo = 'basico' THEN 'Plano Basico'
+                         WHEN p.codigo = 'essencial' THEN 'Plano Essencial'
+                         ELSE p.nome
+                       END,
+         valor_plano = COALESCE(a.valor_centavos, u.valor_plano),
+         -- copiado direto (sem COALESCE): cartão desvinculado na assinatura também sai de usuarios
+         card_id = a.card_id,
+         card_final = COALESCE(a.card_final, u.card_final),
+         card_bandeira = COALESCE(a.card_bandeira, u.card_bandeira),
+         card_nome = COALESCE(a.card_nome, u.card_nome),
+         card_cpf = COALESCE(a.card_cpf, u.card_cpf),
+         efi_id_rec = COALESCE(a.efi_id_rec, u.efi_id_rec),
+         status_assinatura = CASE WHEN a.efi_id_rec IS NOT NULL THEN a.status_assinatura ELSE u.status_assinatura END,
+         data_proxima_cobranca = a.proxima_cobranca,
+         trial_expira_em = a.trial_ate::timestamp,
+         tentativas = COALESCE(a.tentativas, 0),
+         ultimo_order_id = COALESCE(a.ultimo_order_id, u.ultimo_order_id),
+         ultima_falha_cobranca = COALESCE(a.ultima_falha_cobranca, u.ultima_falha_cobranca),
+         motivo_falha = COALESCE(a.motivo_falha, u.motivo_falha),
+         assinatura_ativada_em = COALESCE(a.assinatura_ativada_em, u.assinatura_ativada_em)
+    FROM bora_mei_core.v_assinatura_viva a
+    LEFT JOIN bora_mei_core.planos p ON p.id = a.plano_id
+   WHERE a.usuario_id = u.id
+     AND u.id = p_usuario;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+
+  IF v_n = 0 THEN
+    -- nenhuma assinatura viva: se o cliente teve alguma (todas canceladas), fica 'cancelado'
+    UPDATE bora_mei_core.usuarios u
+       SET status = 'cancelado'
+     WHERE u.id = p_usuario
+       AND u.status IS DISTINCT FROM 'cancelado'
+       AND EXISTS (SELECT 1 FROM bora_mei_core.assinaturas a WHERE a.usuario_id = u.id);
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+  END IF;
+
+  RETURN v_n;
+END;
+$$;

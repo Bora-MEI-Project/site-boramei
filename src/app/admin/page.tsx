@@ -45,18 +45,18 @@ export default async function AdminVisaoGeralPage() {
       label: "Ativos",
       valor: String(resumo.ativos),
       detalhe: percentual(resumo.ativos),
-      href: "/admin/usuarios?status=ativo",
+      href: "/admin/usuarios?status=ativa",
     },
     {
       label: "Em trial",
       valor: String(resumo.trial),
       detalhe: percentual(resumo.trial),
-      href: "/admin/usuarios?status=trial",
+      href: "/admin/usuarios?status=teste",
     },
     {
       label: "MRR (ativos)",
       valor: formatarCentavos(resumo.mrrCentavos) ?? "—",
-      detalhe: "soma de valor_plano dos ativos",
+      detalhe: "soma das assinaturas ativas",
     },
     {
       label: "Usando o WhatsApp",

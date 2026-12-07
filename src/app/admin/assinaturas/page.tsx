@@ -2,17 +2,16 @@ import Link from "next/link";
 import { CreditCard, AlertTriangle, ChevronRight } from "lucide-react";
 import {
   listarAssinantes,
-  listarCobrancasCartao,
-  listarCobrancasPix,
+  listarCobrancas,
+  listarDivergenciasAssinaturas,
   obterMovimentoMes,
   obterResumoCobrancas,
   type Assinante,
-  type CobrancaCartao,
-  type CobrancaPix,
+  type Cobranca,
   type FormaPagamento,
   type SituacaoAssinatura,
 } from "@/lib/admin/assinaturas";
-import { formatarCentavos, formatarDataIso, formatarReais } from "@/lib/admin/formatar";
+import { formatarCentavos, formatarDataIso } from "@/lib/admin/formatar";
 
 // ─────────────────────────────────────────────────────────────
 // /admin/assinaturas — quem paga como, quem vence, quem está atrasado e os
@@ -33,31 +32,36 @@ const FORMAS: Record<FormaPagamento, { rotulo: string; classe: string }> = {
 const SITUACOES: Record<SituacaoAssinatura, { rotulo: string; classe: string }> = {
   suspensa: { rotulo: "Suspensa", classe: "bg-red-50 text-red-600" },
   aguardando: { rotulo: "Aguardando pagamento", classe: "bg-red-50 text-red-600" },
+  pendente: { rotulo: "1º pagamento pendente", classe: "bg-amber-50 text-amber-700" },
   atrasada: { rotulo: "Vencida", classe: "bg-red-50 text-red-600" },
   teste: { rotulo: "Teste grátis", classe: "bg-purple-50 text-brand-purple" },
   vence_em_breve: { rotulo: "Vence em breve", classe: "bg-amber-50 text-amber-700" },
   em_dia: { rotulo: "Em dia", classe: "bg-gray-100 text-gray-600" },
 };
 
-const TIPOS_PIX: Record<string, string> = {
-  cob: "1ª mensalidade (checkout)",
-  cobr: "Débito do Pix Automático",
-  renv: "Pix de renovação",
+const ORIGENS: Record<string, string> = {
+  checkout: "1ª mensalidade (checkout)",
+  renovacao: "Renovação mensal",
+  debito_automatico: "Débito do Pix Automático",
 };
 
-const STATUS_CARTAO: Record<string, { rotulo: string; classe: string }> = {
-  paga: { rotulo: "Paga", classe: "bg-brand-green/10 text-[#00814e]" },
-  falhou: { rotulo: "Recusada", classe: "bg-red-50 text-red-600" },
-  pendente: { rotulo: "Em análise", classe: "bg-amber-50 text-amber-700" },
-  estornada: { rotulo: "Estornada", classe: "bg-gray-100 text-gray-600" },
-};
-
-const STATUS_PIX: Record<string, { rotulo: string; classe: string }> = {
-  CONCLUIDA: { rotulo: "Paga", classe: "bg-brand-green/10 text-[#00814e]" },
-  ATIVA: { rotulo: "Em aberto", classe: "bg-amber-50 text-amber-700" },
-  CRIADA: { rotulo: "Agendada", classe: "bg-sky-50 text-sky-700" },
-  NAO_PAGA: { rotulo: "Não paga", classe: "bg-red-50 text-red-600" },
-};
+/** Rótulo do status no histórico único (cobrancas); "pendente" muda de sentido conforme a cobrança. */
+function statusCobranca(c: Cobranca): { rotulo: string; classe: string } {
+  switch (c.status) {
+    case "paga":
+      return { rotulo: "Paga", classe: "bg-brand-green/10 text-[#00814e]" };
+    case "falhou":
+      return { rotulo: c.metodo === "cartao" ? "Recusada" : "Não paga", classe: "bg-red-50 text-red-600" };
+    case "estornada":
+      return { rotulo: "Estornada", classe: "bg-gray-100 text-gray-600" };
+    case "pendente":
+      if (c.metodo === "cartao") return { rotulo: "Em análise", classe: "bg-amber-50 text-amber-700" };
+      if (c.origem === "debito_automatico") return { rotulo: "Agendada", classe: "bg-sky-50 text-sky-700" };
+      return { rotulo: "Em aberto", classe: "bg-amber-50 text-amber-700" };
+    default:
+      return { rotulo: c.status, classe: "bg-gray-100 text-gray-600" };
+  }
+}
 
 function Selo({ rotulo, classe }: { rotulo: string; classe: string }) {
   return (
@@ -71,7 +75,7 @@ function Selo({ rotulo, classe }: { rotulo: string; classe: string }) {
 function precisaAtencao(a: Assinante): boolean {
   if (a.contaInterna) return false;
   if (["suspensa", "aguardando", "atrasada"].includes(a.situacao)) return true;
-  return a.forma === "pix" && a.status === "ativo" && a.diasParaVencer !== null && a.diasParaVencer <= 7;
+  return a.forma === "pix" && a.status === "ativa" && a.diasParaVencer !== null && a.diasParaVencer <= 7;
 }
 
 /** Teste grátis que termina nos próximos 7 dias (ou já terminou e ainda está como teste). */
@@ -80,7 +84,9 @@ function testeTerminando(a: Assinante): boolean {
 }
 
 /** Em teste sem cartão e sem Pix Automático: no fim do teste vai receber um Pix para pagar na mão. */
-const semFormaDePagamento = (a: Assinante): boolean => a.forma === "pix" && !a.statusRecorrencia;
+const semFormaDePagamento = (a: Assinante): boolean => a.forma === null || (a.forma === "pix" && !a.statusRecorrencia);
+
+const SEM_FORMA = { rotulo: "Sem forma de pagamento", classe: "bg-gray-100 text-gray-500" };
 
 function fimDoTeste(a: Assinante): string {
   if (!a.testeAte || a.diasTesteRestantes === null) return "sem data";
@@ -105,12 +111,12 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
   const filtroForma = primeiro(params.forma);
   const filtroSituacao = primeiro(params.situacao);
 
-  const [resumo, movimento, assinantes, cobrancas, cobrancasCartao] = await Promise.all([
+  const [resumo, movimento, assinantes, cobrancas, divergencias] = await Promise.all([
     obterResumoCobrancas(),
     obterMovimentoMes(),
     listarAssinantes(),
-    listarCobrancasPix(60),
-    listarCobrancasCartao(60),
+    listarCobrancas(60),
+    listarDivergenciasAssinaturas(),
   ]);
 
   const atencao = assinantes.filter(precisaAtencao);
@@ -234,7 +240,7 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
                       {semFormaDePagamento(a) ? (
                         <Selo rotulo="Sem forma de pagamento" classe="bg-red-50 text-red-600" />
                       ) : (
-                        <Selo {...FORMAS[a.forma]} />
+                        <Selo {...(a.forma ? FORMAS[a.forma] : SEM_FORMA)} />
                       )}
                     </div>
                   </div>
@@ -274,18 +280,48 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
       </Secao>
 
       <Secao
-        titulo="Cobranças no cartão"
-        descricao="Cada tentativa no PagBank nos últimos 60 dias (renovação mensal e cobrança imediata do checkout). Registradas a partir de 07/12/2026."
+        titulo="Cobranças"
+        descricao="Cartão e Pix dos últimos 60 dias, num histórico só. Cartão registrado a partir de 07/12/2026 (cada tentativa no PagBank); Pix com todo o histórico da Efí."
       >
-        {cobrancasCartao.length === 0 ? (
-          <Vazio texto="Nenhuma cobrança no cartão no período." />
-        ) : (
-          <ListaCobrancasCartao itens={cobrancasCartao} />
-        )}
+        {cobrancas.length === 0 ? <Vazio texto="Nenhuma cobrança no período." /> : <ListaCobrancas itens={cobrancas} />}
       </Secao>
 
-      <Secao titulo="Cobranças Pix" descricao="Pix gerados na Efí nos últimos 60 dias.">
-        {cobrancas.length === 0 ? <Vazio texto="Nenhum Pix no período." /> : <ListaCobrancas itens={cobrancas} />}
+      <Secao
+        titulo="Conferência usuarios × assinaturas"
+        descricao="Migração para a tabela assinaturas (fase 2): onde o que os fluxos gravam em usuarios não bate com a assinatura viva do cliente. Vazia = as duas tabelas estão iguais."
+        icone={divergencias.length > 0}
+      >
+        {divergencias.length === 0 ? (
+          <Vazio texto="Nenhuma divergência. ✅" />
+        ) : (
+          <ul className="divide-y divide-gray-100 border-t border-gray-100">
+            {divergencias.map((d) => (
+              <li key={`${d.usuarioId}-${d.campo}`}>
+                <Link
+                  href={`/admin/usuarios/${d.usuarioId}`}
+                  className="flex cursor-pointer items-center gap-3 px-5 py-3 transition hover:bg-gray-50 active:scale-[0.99]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {d.nome ?? `Usuário #${d.usuarioId}`}
+                      {d.contaInterna && <span className="ml-2 text-xs font-normal text-gray-400">(conta interna)</span>}
+                    </p>
+                    <p className="truncate text-xs text-gray-500">{d.campo}</p>
+                  </div>
+                  <div className="shrink-0 text-right text-xs">
+                    <p>
+                      <span className="text-gray-400">usuarios:</span> <span className="font-medium">{d.emUsuarios ?? "—"}</span>
+                    </p>
+                    <p>
+                      <span className="text-gray-400">assinaturas:</span> <span className="font-medium">{d.emAssinaturas ?? "—"}</span>
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
       </Secao>
     </div>
   );
@@ -361,7 +397,7 @@ function ListaAssinantes({ itens }: { itens: Assinante[] }) {
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 <Selo {...SITUACOES[a.situacao]} />
-                <Selo {...FORMAS[a.forma]} />
+                <Selo {...(a.forma ? FORMAS[a.forma] : SEM_FORMA)} />
                 {a.tentativas > 0 && <Selo rotulo={`${a.tentativas} tentativa${a.tentativas === 1 ? "" : "s"}`} classe="bg-gray-100 text-gray-600" />}
                 {a.pixEmAberto && <Selo rotulo="Pix em aberto" classe="bg-amber-50 text-amber-700" />}
                 {a.contaInterna && <Selo rotulo="Conta interna" classe="bg-gray-100 text-gray-500" />}
@@ -386,11 +422,19 @@ function ListaAssinantes({ itens }: { itens: Assinante[] }) {
   );
 }
 
-function ListaCobrancasCartao({ itens }: { itens: CobrancaCartao[] }) {
+function ListaCobrancas({ itens }: { itens: Cobranca[] }) {
   return (
     <ul className="divide-y divide-gray-100 border-t border-gray-100">
       {itens.map((c) => {
-        const st = STATUS_CARTAO[c.status] ?? { rotulo: c.status, classe: "bg-gray-100 text-gray-600" };
+        const descricao =
+          c.status === "falhou" && c.motivoFalha
+            ? `${c.metodo === "cartao" ? "Recusada" : "Não paga"}: ${c.motivoFalha}`
+            : [
+                (c.origem && ORIGENS[c.origem]) || (c.metodo === "cartao" ? "Cobrança no cartão" : "Cobrança Pix"),
+                c.vencimento ? `mensalidade de ${formatarDataIso(c.vencimento)}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
         return (
           <li key={c.id}>
             <Link
@@ -398,50 +442,23 @@ function ListaCobrancasCartao({ itens }: { itens: CobrancaCartao[] }) {
               className="flex cursor-pointer items-center gap-3 px-5 py-3 transition hover:bg-gray-50 active:scale-[0.99]"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{c.nome ?? `Usuário #${c.usuarioId}`}</p>
-                <p className={`truncate text-xs ${c.status === "falhou" ? "text-red-600" : "text-gray-500"}`}>
-                  {c.status === "falhou"
-                    ? `Recusada${c.motivoFalha ? `: ${c.motivoFalha}` : ""}`
-                    : c.vencimento
-                      ? `Mensalidade de ${formatarDataIso(c.vencimento)}`
-                      : "Cobrança no cartão"}
+                <p className="truncate text-sm font-medium">
+                  {c.nome ?? `Usuário #${c.usuarioId}`}
+                  {c.contaInterna && <span className="ml-2 text-xs font-normal text-gray-400">(conta interna)</span>}
                 </p>
+                <p className={`truncate text-xs ${c.status === "falhou" ? "text-red-600" : "text-gray-500"}`}>{descricao}</p>
+                <div className="mt-1.5">
+                  <Selo
+                    rotulo={c.metodo === "cartao" ? "Cartão" : "Pix"}
+                    classe={c.metodo === "cartao" ? "bg-sky-50 text-sky-700" : "bg-brand-green/10 text-[#00814e]"}
+                  />
+                </div>
               </div>
               <div className="shrink-0 text-right text-xs">
                 <p className="text-sm font-semibold tabular-nums text-[#111827]">{formatarCentavos(c.valorCentavos)}</p>
-                <p className="text-gray-500">{c.pagaEm ? `paga em ${c.pagaEm}` : `tentada em ${c.criadaEm}`}</p>
+                <p className="text-gray-500">{c.pagaEm ? `paga em ${c.pagaEm}` : `criada em ${c.criadaEm}`}</p>
               </div>
-              <Selo {...st} />
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function ListaCobrancas({ itens }: { itens: CobrancaPix[] }) {
-  return (
-    <ul className="divide-y divide-gray-100 border-t border-gray-100">
-      {itens.map((c) => {
-        const st = STATUS_PIX[c.status] ?? { rotulo: c.status, classe: "bg-gray-100 text-gray-600" };
-        return (
-          <li key={c.id}>
-            <Link
-              href={`/admin/usuarios/${c.usuarioId}`}
-              className="flex cursor-pointer items-center gap-3 px-5 py-3 transition hover:bg-gray-50 active:scale-[0.99]"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{c.nome ?? `Usuário #${c.usuarioId}`}</p>
-                <p className="truncate text-xs text-gray-500">{TIPOS_PIX[c.tipo] ?? c.tipo}</p>
-              </div>
-              <div className="shrink-0 text-right text-xs">
-                <p className="text-sm font-semibold tabular-nums text-[#111827]">{formatarReais(c.valor)}</p>
-                <p className="text-gray-500">
-                  {c.pagoEm ? `paga em ${c.pagoEm}` : c.vencimento ? `vence ${formatarDataIso(c.vencimento)}` : `criada ${c.criadaEm}`}
-                </p>
-              </div>
-              <Selo {...st} />
+              <Selo {...statusCobranca(c)} />
             </Link>
           </li>
         );

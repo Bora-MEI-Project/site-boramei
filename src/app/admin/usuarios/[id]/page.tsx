@@ -73,9 +73,10 @@ export default async function AdminUsuarioDetalhePage({ params }: { params: Prom
   const uso: Campo[] = [
     {
       label: "Assistente no WhatsApp",
-      valor: u.perfilWhatsapp
-        ? `${u.mensagensWhatsapp} mensagens (${u.mensagensWhatsapp30Dias} nos últimos 30 dias)`
-        : "Nunca conversou",
+      valor:
+        u.mensagensWhatsapp > 0
+          ? `${u.mensagensWhatsapp} mensagens (${u.mensagensWhatsapp30Dias} nos últimos 30 dias)`
+          : "Nunca conversou",
     },
     { label: "Última mensagem", valor: u.ultimaMensagemWhatsapp },
     {

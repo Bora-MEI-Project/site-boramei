@@ -2,10 +2,12 @@ import Link from "next/link";
 import { CreditCard, AlertTriangle, ChevronRight } from "lucide-react";
 import {
   listarAssinantes,
+  listarCobrancasCartao,
   listarCobrancasPix,
   obterMovimentoMes,
   obterResumoCobrancas,
   type Assinante,
+  type CobrancaCartao,
   type CobrancaPix,
   type FormaPagamento,
   type SituacaoAssinatura,
@@ -41,6 +43,13 @@ const TIPOS_PIX: Record<string, string> = {
   cob: "1ª mensalidade (checkout)",
   cobr: "Débito do Pix Automático",
   renv: "Pix de renovação",
+};
+
+const STATUS_CARTAO: Record<string, { rotulo: string; classe: string }> = {
+  paga: { rotulo: "Paga", classe: "bg-brand-green/10 text-[#00814e]" },
+  falhou: { rotulo: "Recusada", classe: "bg-red-50 text-red-600" },
+  pendente: { rotulo: "Em análise", classe: "bg-amber-50 text-amber-700" },
+  estornada: { rotulo: "Estornada", classe: "bg-gray-100 text-gray-600" },
 };
 
 const STATUS_PIX: Record<string, { rotulo: string; classe: string }> = {
@@ -96,11 +105,12 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
   const filtroForma = primeiro(params.forma);
   const filtroSituacao = primeiro(params.situacao);
 
-  const [resumo, movimento, assinantes, cobrancas] = await Promise.all([
+  const [resumo, movimento, assinantes, cobrancas, cobrancasCartao] = await Promise.all([
     obterResumoCobrancas(),
     obterMovimentoMes(),
     listarAssinantes(),
     listarCobrancasPix(60),
+    listarCobrancasCartao(60),
   ]);
 
   const atencao = assinantes.filter(precisaAtencao);
@@ -132,7 +142,9 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
     {
       label: "Recebido no mês no cartão",
       valor: formatarCentavos(resumo.recebidoCartaoMesCentavos) ?? "—",
-      detalhe: `${resumo.pagamentosCartaoMes} pagamento${resumo.pagamentosCartaoMes === 1 ? "" : "s"} (pelo último pagamento)`,
+      detalhe: `${resumo.pagamentosCartaoMes} pagamento${resumo.pagamentosCartaoMes === 1 ? "" : "s"}${
+        resumo.recusasCartaoMes > 0 ? ` · ${resumo.recusasCartaoMes} recusa${resumo.recusasCartaoMes === 1 ? "" : "s"}` : ""
+      }`,
     },
   ];
 
@@ -261,6 +273,17 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
         {filtrados.length === 0 ? <Vazio texto="Ninguém com esse filtro." /> : <ListaAssinantes itens={filtrados} />}
       </Secao>
 
+      <Secao
+        titulo="Cobranças no cartão"
+        descricao="Cada tentativa no PagBank nos últimos 60 dias (renovação mensal e cobrança imediata do checkout). Registradas a partir de 07/12/2026."
+      >
+        {cobrancasCartao.length === 0 ? (
+          <Vazio texto="Nenhuma cobrança no cartão no período." />
+        ) : (
+          <ListaCobrancasCartao itens={cobrancasCartao} />
+        )}
+      </Secao>
+
       <Secao titulo="Cobranças Pix" descricao="Pix gerados na Efí nos últimos 60 dias.">
         {cobrancas.length === 0 ? <Vazio texto="Nenhum Pix no período." /> : <ListaCobrancas itens={cobrancas} />}
       </Secao>
@@ -359,6 +382,40 @@ function ListaAssinantes({ itens }: { itens: Assinante[] }) {
           </Link>
         </li>
       ))}
+    </ul>
+  );
+}
+
+function ListaCobrancasCartao({ itens }: { itens: CobrancaCartao[] }) {
+  return (
+    <ul className="divide-y divide-gray-100 border-t border-gray-100">
+      {itens.map((c) => {
+        const st = STATUS_CARTAO[c.status] ?? { rotulo: c.status, classe: "bg-gray-100 text-gray-600" };
+        return (
+          <li key={c.id}>
+            <Link
+              href={`/admin/usuarios/${c.usuarioId}`}
+              className="flex cursor-pointer items-center gap-3 px-5 py-3 transition hover:bg-gray-50 active:scale-[0.99]"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{c.nome ?? `Usuário #${c.usuarioId}`}</p>
+                <p className={`truncate text-xs ${c.status === "falhou" ? "text-red-600" : "text-gray-500"}`}>
+                  {c.status === "falhou"
+                    ? `Recusada${c.motivoFalha ? `: ${c.motivoFalha}` : ""}`
+                    : c.vencimento
+                      ? `Mensalidade de ${formatarDataIso(c.vencimento)}`
+                      : "Cobrança no cartão"}
+                </p>
+              </div>
+              <div className="shrink-0 text-right text-xs">
+                <p className="text-sm font-semibold tabular-nums text-[#111827]">{formatarCentavos(c.valorCentavos)}</p>
+                <p className="text-gray-500">{c.pagaEm ? `paga em ${c.pagaEm}` : `tentada em ${c.criadaEm}`}</p>
+              </div>
+              <Selo {...st} />
+            </Link>
+          </li>
+        );
+      })}
     </ul>
   );
 }

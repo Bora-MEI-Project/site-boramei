@@ -72,7 +72,8 @@ export async function obterResumoUsuarios(): Promise<ResumoUsuarios> {
        count(*) FILTER (WHERE u.whatsapp IS NOT NULL AND EXISTS (
          SELECT 1 FROM ${MENSAGENS_DO_CLIENTE} AND h.created_at >= ${UTC_AGORA_MENOS_30_DIAS}
        ))::int                                                               AS "usandoWhatsapp30Dias"
-     FROM bora_mei_core.usuarios u`
+     FROM bora_mei_core.usuarios u
+     WHERE NOT u.conta_interna -- equipe e contas de teste (migration 0010) fora dos números`
   );
 
   return linha;

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Wallet, ShieldCheck, Users, Tags, Menu, X } from "lucide-react";
+import { LayoutDashboard, Wallet, ShieldCheck, Users, Tags, CreditCard, Menu, X } from "lucide-react";
 
 // A variante é passada como string (e não a lista de itens) porque o layout
 // que renderiza a Sidebar é um Server Component, e os ícones do lucide são
@@ -22,6 +22,7 @@ const VARIANTES = {
     itens: [
       { href: "/admin", label: "Visão Geral", icon: LayoutDashboard },
       { href: "/admin/usuarios", label: "Usuários", icon: Users },
+      { href: "/admin/assinaturas", label: "Assinaturas", icon: CreditCard },
       { href: "/admin/categorias", label: "Categorias", icon: Tags },
     ],
   },

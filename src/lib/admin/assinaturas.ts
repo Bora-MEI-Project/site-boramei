@@ -1,0 +1,153 @@
+import { query } from '@/lib/db';
+import { exigirAdmin } from '@/lib/dal';
+
+// ─────────────────────────────────────────────────────────────
+// Consultas da tela /admin/assinaturas. Toda função começa com exigirAdmin().
+//
+// Fontes: usuarios (situação, plano, cartão, recorrência Pix e próxima cobrança,
+// mantidos pelo checkout e pelos fluxos do n8n) e cobrancas_pix (cada Pix gerado
+// na Efí: 'cob' = 1ª mensalidade no checkout, 'cobr' = débito do Pix Automático,
+// 'renv' = Pix de renovação). "Hoje" é sempre a data de Brasília.
+// ─────────────────────────────────────────────────────────────
+
+const HOJE = `(NOW() AT TIME ZONE 'America/Sao_Paulo')::date`;
+
+export type FormaPagamento = 'cartao' | 'pix_automatico' | 'pix';
+export type SituacaoAssinatura = 'suspensa' | 'aguardando' | 'atrasada' | 'teste' | 'vence_em_breve' | 'em_dia';
+
+export interface Assinante {
+  id: number;
+  nome: string;
+  status: string;
+  plano: string | null;
+  valorCentavos: number | null;
+  forma: FormaPagamento;
+  cartaoFinal: string | null;
+  /** status da recorrência Pix na Efí, como o banco sabe (APROVADA, CANCELADA, pendente…) */
+  statusRecorrencia: string | null;
+  /** "YYYY-MM-DD" */
+  proximaCobranca: string | null;
+  diasParaVencer: number | null;
+  tentativas: number;
+  ultimoPagamento: string | null;
+  /** "YYYY-MM-DD" do débito automático já agendado na Efí, se houver */
+  debitoAgendado: string | null;
+  pixEmAberto: boolean;
+  situacao: SituacaoAssinatura;
+}
+
+type AssinanteRow = Omit<Assinante, 'situacao'>;
+
+function situacaoDe(a: AssinanteRow): SituacaoAssinatura {
+  if (a.status === 'suspenso') return 'suspensa';
+  if (a.status === 'aguardando_pagamento') return 'aguardando';
+  if (a.diasParaVencer !== null && a.diasParaVencer < 0) return 'atrasada';
+  if (a.status === 'trial') return 'teste';
+  if (a.diasParaVencer !== null && a.diasParaVencer <= 7) return 'vence_em_breve';
+  return 'em_dia';
+}
+
+/** Todos com plano (assinantes e testes), do vencimento mais próximo para o mais distante. */
+export async function listarAssinantes(): Promise<Assinante[]> {
+  await exigirAdmin();
+
+  const linhas = await query<AssinanteRow>(
+    `SELECT
+       u.id, u.nome, u.status,
+       u.plano_ativo AS plano,
+       u.valor_plano AS "valorCentavos",
+       CASE
+         WHEN u.card_id IS NOT NULL THEN 'cartao'
+         WHEN u.status_assinatura = 'APROVADA' AND u.efi_id_rec IS NOT NULL THEN 'pix_automatico'
+         ELSE 'pix'
+       END AS forma,
+       u.card_final AS "cartaoFinal",
+       CASE WHEN u.efi_id_rec IS NOT NULL THEN u.status_assinatura END AS "statusRecorrencia",
+       u.data_proxima_cobranca AS "proximaCobranca",
+       (u.data_proxima_cobranca - ${HOJE})::int AS "diasParaVencer",
+       COALESCE(u.tentativas, 0)::int AS tentativas,
+       to_char(u.ultimo_pagamento, 'DD/MM/YYYY') AS "ultimoPagamento",
+       (SELECT c.vencimento FROM bora_mei_core.cobrancas_pix c
+         WHERE c.usuario_id = u.id AND c.tipo = 'cobr' AND c.status NOT IN ('CONCLUIDA', 'NAO_PAGA')
+         ORDER BY c.vencimento DESC LIMIT 1) AS "debitoAgendado",
+       EXISTS (SELECT 1 FROM bora_mei_core.cobrancas_pix c
+                WHERE c.usuario_id = u.id AND c.tipo IN ('renv', 'cob') AND c.status = 'ATIVA'
+                  AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto"
+     FROM bora_mei_core.usuarios u
+     WHERE u.plano_ativo IS NOT NULL
+       AND u.status IN ('ativo', 'trial', 'aguardando_pagamento', 'suspenso', 'pendente')
+     ORDER BY u.data_proxima_cobranca ASC NULLS LAST, u.id DESC`
+  );
+
+  return linhas.map((a) => ({ ...a, situacao: situacaoDe(a) }));
+}
+
+export interface ResumoCobrancas {
+  pagantes: number;
+  emTeste: number;
+  /** Receita mensal contratada: soma dos planos de quem está ativo. */
+  mrrCentavos: number;
+  recebidoPixMesCentavos: number;
+  pagamentosPixMes: number;
+  /** Pagamentos em cartão no mês, pelo último pagamento registrado (o PagBank não guarda histórico aqui). */
+  recebidoCartaoMesCentavos: number;
+  pagamentosCartaoMes: number;
+}
+
+export async function obterResumoCobrancas(): Promise<ResumoCobrancas> {
+  await exigirAdmin();
+
+  const [linha] = await query<ResumoCobrancas>(
+    `WITH mes AS (
+       SELECT date_trunc('month', NOW() AT TIME ZONE 'America/Sao_Paulo') AS inicio
+     )
+     SELECT
+       (SELECT count(*)::int FROM bora_mei_core.usuarios WHERE status = 'ativo' AND plano_ativo IS NOT NULL) AS pagantes,
+       (SELECT count(*)::int FROM bora_mei_core.usuarios WHERE status = 'trial' AND plano_ativo IS NOT NULL) AS "emTeste",
+       (SELECT COALESCE(sum(valor_plano), 0)::int FROM bora_mei_core.usuarios WHERE status = 'ativo') AS "mrrCentavos",
+       (SELECT COALESCE(round(sum(c.valor) * 100), 0)::int FROM bora_mei_core.cobrancas_pix c, mes
+         WHERE c.status = 'CONCLUIDA' AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio) AS "recebidoPixMesCentavos",
+       (SELECT count(*)::int FROM bora_mei_core.cobrancas_pix c, mes
+         WHERE c.status = 'CONCLUIDA' AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio) AS "pagamentosPixMes",
+       (SELECT COALESCE(sum(u.valor_plano), 0)::int FROM bora_mei_core.usuarios u, mes
+         WHERE u.card_id IS NOT NULL AND u.ultimo_pagamento >= mes.inicio) AS "recebidoCartaoMesCentavos",
+       (SELECT count(*)::int FROM bora_mei_core.usuarios u, mes
+         WHERE u.card_id IS NOT NULL AND u.ultimo_pagamento >= mes.inicio) AS "pagamentosCartaoMes"`
+  );
+
+  return linha;
+}
+
+export type TipoCobrancaPix = 'cob' | 'cobr' | 'renv';
+
+export interface CobrancaPix {
+  id: number;
+  usuarioId: number;
+  nome: string | null;
+  tipo: TipoCobrancaPix | string;
+  valor: string;
+  /** CONCLUIDA, ATIVA, CRIADA, NAO_PAGA… */
+  status: string;
+  /** "YYYY-MM-DD" */
+  vencimento: string | null;
+  pagoEm: string | null;
+  criadaEm: string;
+}
+
+/** Pix gerados na Efí nos últimos `dias` dias (pelo vencimento ou pela criação). */
+export async function listarCobrancasPix(dias = 60): Promise<CobrancaPix[]> {
+  await exigirAdmin();
+
+  return query<CobrancaPix>(
+    `SELECT c.id, c.usuario_id AS "usuarioId", u.nome, c.tipo, c.valor::text AS valor, c.status,
+            c.vencimento,
+            to_char(c.pago_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS "pagoEm",
+            to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS "criadaEm"
+       FROM bora_mei_core.cobrancas_pix c
+       LEFT JOIN bora_mei_core.usuarios u ON u.id = c.usuario_id
+      WHERE c.created_at >= NOW() - make_interval(days => $1::int)
+         OR c.vencimento >= ${HOJE} - $1::int
+      ORDER BY COALESCE(c.vencimento, c.created_at::date) DESC, c.id DESC`,
+    [dias]
+  );
+}

@@ -24,6 +24,17 @@ const CHAVE_WPP_PERFIL = `substr(regexp_replace(p.whatsapp_number, '\\D', '', 'g
 /** Perfis do WhatsApp (mei_profiles p) que pertencem ao usuário u. */
 const PERFIL_DO_USUARIO = `(p.usuario_id = u.id OR (u.whatsapp IS NOT NULL AND ${CHAVE_WPP_PERFIL} = ${CHAVE_WPP_USUARIO}))`;
 
+/**
+ * Mensagens do cliente no WhatsApp: vêm de public.full_chat_history (histórico completo que o n8n
+ * grava), e não de chat_window — essa é só a janela curta de memória do robô, que o próprio fluxo
+ * vai apagando (fica vazia). session_id = 55 + DDD + 8 dígitos; sender 'user' = mensagem do cliente.
+ * created_at é TIMESTAMP sem fuso gravado em UTC, por isso o "AT TIME ZONE 'UTC'" antes de converter.
+ */
+const SESSAO_DO_USUARIO = `('55' || ${CHAVE_WPP_USUARIO})`;
+const MENSAGENS_DO_CLIENTE = `public.full_chat_history h WHERE h.session_id = ${SESSAO_DO_USUARIO} AND h.sender = 'user'`;
+const HORA_BRASILIA = (coluna: string) => `((${coluna}) AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo'`;
+const UTC_AGORA_MENOS_30_DIAS = `(NOW() AT TIME ZONE 'UTC') - INTERVAL '30 days'`;
+
 const FORMATO_DATA = `'DD/MM/YYYY'`;
 const FORMATO_DATA_HORA = `'DD/MM/YYYY HH24:MI'`;
 
@@ -58,10 +69,8 @@ export async function obterResumoUsuarios(): Promise<ResumoUsuarios> {
          SELECT 1 FROM bora_mei_core.lancamentos l
           WHERE l.usuario_id = u.id AND l.criado_em >= NOW() - INTERVAL '30 days'
        ))::int                                                               AS "usandoFinanceiro30Dias",
-       count(*) FILTER (WHERE EXISTS (
-         SELECT 1 FROM bora_mei_core.mei_profiles p
-           JOIN bora_mei_core.chat_window c ON c.profile_id = p.id
-          WHERE ${PERFIL_DO_USUARIO} AND c.created_at >= NOW() - INTERVAL '30 days'
+       count(*) FILTER (WHERE u.whatsapp IS NOT NULL AND EXISTS (
+         SELECT 1 FROM ${MENSAGENS_DO_CLIENTE} AND h.created_at >= ${UTC_AGORA_MENOS_30_DIAS}
        ))::int                                                               AS "usandoWhatsapp30Dias"
      FROM bora_mei_core.usuarios u`
   );
@@ -164,10 +173,8 @@ export async function listarUsuarios({ busca, status, pagina }: FiltrosUsuarios)
        (u.senha_hash IS NOT NULL) AS "temSenha",
        to_char(u.created_at, ${FORMATO_DATA}) AS "cadastradoEm",
        (SELECT max(l.data) FROM bora_mei_core.lancamentos l WHERE l.usuario_id = u.id) AS "ultimoLancamento",
-       (SELECT to_char(max(c.created_at) AT TIME ZONE 'America/Sao_Paulo', ${FORMATO_DATA})
-          FROM bora_mei_core.mei_profiles p
-          JOIN bora_mei_core.chat_window c ON c.profile_id = p.id
-         WHERE ${PERFIL_DO_USUARIO}) AS "ultimaMensagemWhatsapp",
+       (SELECT to_char(${HORA_BRASILIA('max(h.created_at)')}, ${FORMATO_DATA})
+          FROM ${MENSAGENS_DO_CLIENTE}) AS "ultimaMensagemWhatsapp",
        count(*) OVER ()::int AS "totalGeral"
      FROM bora_mei_core.usuarios u
      WHERE ($1 = '' OR u.nome ILIKE '%' || $1 || '%' OR u.email ILIKE '%' || $1 || '%'
@@ -266,10 +273,11 @@ export async function obterUsuario(id: number): Promise<UsuarioDetalhe | null> {
      ),
      mensagens AS (
        SELECT count(*)::int AS total,
-              count(*) FILTER (WHERE c.created_at >= NOW() - INTERVAL '30 days')::int AS ultimos30,
-              max(c.created_at) AS ultima
-         FROM bora_mei_core.chat_window c
-        WHERE c.profile_id IN (SELECT id FROM perfis)
+              count(*) FILTER (WHERE h.created_at >= ${UTC_AGORA_MENOS_30_DIAS})::int AS ultimos30,
+              max(h.created_at) AS ultima
+         FROM bora_mei_core.usuarios u
+         JOIN ${MENSAGENS_DO_CLIENTE.replace(' WHERE ', ' ON ')}
+        WHERE u.id = $1 AND u.whatsapp IS NOT NULL
      )
      SELECT
        u.id, u.nome, u.email, u.cpf, u.whatsapp, u.cnpj,
@@ -311,7 +319,7 @@ export async function obterUsuario(id: number): Promise<UsuarioDetalhe | null> {
        (SELECT uf FROM perfis WHERE uf IS NOT NULL LIMIT 1) AS uf,
        mensagens.total AS "mensagensWhatsapp",
        mensagens.ultimos30 AS "mensagensWhatsapp30Dias",
-       to_char(mensagens.ultima AT TIME ZONE 'America/Sao_Paulo', ${FORMATO_DATA_HORA}) AS "ultimaMensagemWhatsapp"
+       to_char(${HORA_BRASILIA('mensagens.ultima')}, ${FORMATO_DATA_HORA}) AS "ultimaMensagemWhatsapp"
      FROM bora_mei_core.usuarios u
      CROSS JOIN mensagens
      LEFT JOIN LATERAL (

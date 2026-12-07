@@ -32,6 +32,7 @@ const FORMAS: Record<FormaPagamento, { rotulo: string; classe: string }> = {
 const SITUACOES: Record<SituacaoAssinatura, { rotulo: string; classe: string }> = {
   suspensa: { rotulo: "Suspensa", classe: "bg-red-50 text-red-600" },
   aguardando: { rotulo: "Aguardando pagamento", classe: "bg-red-50 text-red-600" },
+  pendente: { rotulo: "1º pagamento pendente", classe: "bg-amber-50 text-amber-700" },
   atrasada: { rotulo: "Vencida", classe: "bg-red-50 text-red-600" },
   teste: { rotulo: "Teste grátis", classe: "bg-purple-50 text-brand-purple" },
   vence_em_breve: { rotulo: "Vence em breve", classe: "bg-amber-50 text-amber-700" },
@@ -74,7 +75,7 @@ function Selo({ rotulo, classe }: { rotulo: string; classe: string }) {
 function precisaAtencao(a: Assinante): boolean {
   if (a.contaInterna) return false;
   if (["suspensa", "aguardando", "atrasada"].includes(a.situacao)) return true;
-  return a.forma === "pix" && a.status === "ativo" && a.diasParaVencer !== null && a.diasParaVencer <= 7;
+  return a.forma === "pix" && a.status === "ativa" && a.diasParaVencer !== null && a.diasParaVencer <= 7;
 }
 
 /** Teste grátis que termina nos próximos 7 dias (ou já terminou e ainda está como teste). */
@@ -83,7 +84,9 @@ function testeTerminando(a: Assinante): boolean {
 }
 
 /** Em teste sem cartão e sem Pix Automático: no fim do teste vai receber um Pix para pagar na mão. */
-const semFormaDePagamento = (a: Assinante): boolean => a.forma === "pix" && !a.statusRecorrencia;
+const semFormaDePagamento = (a: Assinante): boolean => a.forma === null || (a.forma === "pix" && !a.statusRecorrencia);
+
+const SEM_FORMA = { rotulo: "Sem forma de pagamento", classe: "bg-gray-100 text-gray-500" };
 
 function fimDoTeste(a: Assinante): string {
   if (!a.testeAte || a.diasTesteRestantes === null) return "sem data";
@@ -237,7 +240,7 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
                       {semFormaDePagamento(a) ? (
                         <Selo rotulo="Sem forma de pagamento" classe="bg-red-50 text-red-600" />
                       ) : (
-                        <Selo {...FORMAS[a.forma]} />
+                        <Selo {...(a.forma ? FORMAS[a.forma] : SEM_FORMA)} />
                       )}
                     </div>
                   </div>
@@ -394,7 +397,7 @@ function ListaAssinantes({ itens }: { itens: Assinante[] }) {
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 <Selo {...SITUACOES[a.situacao]} />
-                <Selo {...FORMAS[a.forma]} />
+                <Selo {...(a.forma ? FORMAS[a.forma] : SEM_FORMA)} />
                 {a.tentativas > 0 && <Selo rotulo={`${a.tentativas} tentativa${a.tentativas === 1 ? "" : "s"}`} classe="bg-gray-100 text-gray-600" />}
                 {a.pixEmAberto && <Selo rotulo="Pix em aberto" classe="bg-amber-50 text-amber-700" />}
                 {a.contaInterna && <Selo rotulo="Conta interna" classe="bg-gray-100 text-gray-500" />}

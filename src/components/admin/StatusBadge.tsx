@@ -1,23 +1,27 @@
-// Selo do usuarios.status (preenchido pelo n8n). Hoje o banco só tem "ativo"
-// e "trial"; qualquer outro valor que o n8n passe a gravar cai no estilo
-// neutro, exibindo o próprio texto — não quebra a tela.
+// Selo da situação da assinatura (coluna situacao da view v_assinatura_cliente,
+// migration 0014): ativa, teste, aguardando, suspensa, pendente, cancelada.
+// Qualquer outro valor cai no estilo neutro, exibindo o próprio texto — não quebra a tela.
 const ESTILOS: Record<string, string> = {
-  ativo: "bg-brand-green/10 text-[#00814e]",
-  trial: "bg-amber-50 text-amber-700",
-  cancelado: "bg-red-50 text-red-600",
-  inadimplente: "bg-red-50 text-red-600",
+  ativa: "bg-brand-green/10 text-[#00814e]",
+  teste: "bg-amber-50 text-amber-700",
+  pendente: "bg-amber-50 text-amber-700",
+  aguardando: "bg-red-50 text-red-600",
+  suspensa: "bg-red-50 text-red-600",
+  cancelada: "bg-gray-100 text-gray-500",
 };
 
 const ROTULOS: Record<string, string> = {
-  ativo: "Ativo",
-  trial: "Trial",
-  cancelado: "Cancelado",
-  inadimplente: "Inadimplente",
+  ativa: "Ativa",
+  teste: "Teste grátis",
+  pendente: "1º pagamento pendente",
+  aguardando: "Aguardando pagamento",
+  suspensa: "Suspensa",
+  cancelada: "Cancelada",
 };
 
 export default function StatusBadge({ status }: { status: string | null }) {
   if (!status) {
-    return <span className="text-xs italic text-gray-400">Sem status</span>;
+    return <span className="text-xs italic text-gray-400">Sem assinatura</span>;
   }
 
   return (

@@ -48,7 +48,7 @@ export interface ResumoUsuarios {
   trial: number;
   semSenha: number;
   novos30Dias: number;
-  /** Soma de valor_plano (centavos) dos usuários com status "ativo". */
+  /** Soma do valor (centavos) das assinaturas ativas (view v_assinatura_cliente). */
   mrrCentavos: number;
   usandoFinanceiro30Dias: number;
   usandoWhatsapp30Dias: number;
@@ -60,11 +60,11 @@ export async function obterResumoUsuarios(): Promise<ResumoUsuarios> {
   const [linha] = await query<ResumoUsuarios>(
     `SELECT
        count(*)::int                                                         AS total,
-       count(*) FILTER (WHERE u.status = 'ativo')::int                       AS ativos,
-       count(*) FILTER (WHERE u.status = 'trial')::int                       AS trial,
+       count(*) FILTER (WHERE v.status = 'ativa')::int                       AS ativos,
+       count(*) FILTER (WHERE v.status = 'trial')::int                       AS trial,
        count(*) FILTER (WHERE u.senha_hash IS NULL)::int                     AS "semSenha",
        count(*) FILTER (WHERE u.created_at >= NOW() - INTERVAL '30 days')::int AS "novos30Dias",
-       COALESCE(sum(u.valor_plano) FILTER (WHERE u.status = 'ativo'), 0)::int AS "mrrCentavos",
+       COALESCE(sum(v.valor_centavos) FILTER (WHERE v.status = 'ativa'), 0)::int AS "mrrCentavos",
        count(*) FILTER (WHERE EXISTS (
          SELECT 1 FROM bora_mei_core.lancamentos l
           WHERE l.usuario_id = u.id AND l.criado_em >= NOW() - INTERVAL '30 days'
@@ -73,6 +73,7 @@ export async function obterResumoUsuarios(): Promise<ResumoUsuarios> {
          SELECT 1 FROM ${MENSAGENS_DO_CLIENTE} AND h.created_at >= ${UTC_AGORA_MENOS_30_DIAS}
        ))::int                                                               AS "usandoWhatsapp30Dias"
      FROM bora_mei_core.usuarios u
+     LEFT JOIN bora_mei_core.v_assinatura_cliente v ON v.usuario_id = u.id
      WHERE NOT u.conta_interna -- equipe e contas de teste (migration 0010) fora dos números`
   );
 
@@ -114,9 +115,11 @@ export async function obterDistribuicaoPlanos(): Promise<DistribuicaoPlano[]> {
   await exigirAdmin();
 
   return query<DistribuicaoPlano>(
-    `SELECT plano_ativo AS plano, status, count(*)::int AS total
-       FROM bora_mei_core.usuarios
-      GROUP BY plano_ativo, status
+    `SELECT v.plano, v.situacao AS status, count(*)::int AS total
+       FROM bora_mei_core.usuarios u
+       LEFT JOIN bora_mei_core.v_assinatura_cliente v ON v.usuario_id = u.id
+      WHERE NOT u.conta_interna
+      GROUP BY v.plano, v.situacao
       ORDER BY total DESC`
   );
 }
@@ -168,9 +171,9 @@ export async function listarUsuarios({ busca, status, pagina }: FiltrosUsuarios)
   const linhas = await query<UsuarioListaRow>(
     `SELECT
        u.id, u.nome, u.email, u.whatsapp,
-       u.plano_ativo AS plano,
-       u.valor_plano AS "valorPlano",
-       u.status,
+       v.plano,
+       v.valor_centavos AS "valorPlano",
+       v.situacao AS status,
        (u.senha_hash IS NOT NULL) AS "temSenha",
        to_char(u.created_at, ${FORMATO_DATA}) AS "cadastradoEm",
        (SELECT max(l.data) FROM bora_mei_core.lancamentos l WHERE l.usuario_id = u.id) AS "ultimoLancamento",
@@ -178,19 +181,20 @@ export async function listarUsuarios({ busca, status, pagina }: FiltrosUsuarios)
           FROM ${MENSAGENS_DO_CLIENTE}) AS "ultimaMensagemWhatsapp",
        count(*) OVER ()::int AS "totalGeral"
      FROM bora_mei_core.usuarios u
+     LEFT JOIN bora_mei_core.v_assinatura_cliente v ON v.usuario_id = u.id
      WHERE ($1 = '' OR u.nome ILIKE '%' || $1 || '%' OR u.email ILIKE '%' || $1 || '%'
             OR ($2 <> '' AND (
                  regexp_replace(u.cpf, '\\D', '', 'g') LIKE '%' || $2 || '%'
               OR regexp_replace(COALESCE(u.whatsapp, ''), '\\D', '', 'g') LIKE '%' || $2 || '%'
               OR regexp_replace(COALESCE(u.cnpj, ''), '\\D', '', 'g') LIKE '%' || $2 || '%')))
-       AND ($3 = '' OR u.status = $3)
+       AND ($3 = '' OR v.situacao = $3)
      ORDER BY u.created_at DESC NULLS LAST, u.id DESC
      LIMIT $4 OFFSET $5`,
     [termo, digitos, status, TAMANHO_PAGINA, offset]
   );
 
   const statusLinhas = await query<{ status: string }>(
-    `SELECT DISTINCT status FROM bora_mei_core.usuarios WHERE status IS NOT NULL ORDER BY status`
+    `SELECT DISTINCT situacao AS status FROM bora_mei_core.v_assinatura_cliente WHERE situacao IS NOT NULL ORDER BY situacao`
   );
 
   const total = linhas[0]?.totalGeral ?? 0;
@@ -288,19 +292,20 @@ export async function obterUsuario(id: number): Promise<UsuarioDetalhe | null> {
        to_char(u.created_at, ${FORMATO_DATA_HORA}) AS "cadastradoEm",
        to_char(u.updated_at, ${FORMATO_DATA_HORA}) AS "atualizadoEm",
 
-       u.plano_ativo AS plano,
-       u.valor_plano AS "valorPlano",
-       u.status,
-       u.status_assinatura AS "statusAssinatura",
-       to_char(u.trial_expira_em, ${FORMATO_DATA}) AS "trialExpiraEm",
-       to_char(u.assinatura_ativada_em, ${FORMATO_DATA_HORA}) AS "assinaturaAtivadaEm",
-       u.data_proxima_cobranca AS "proximaCobranca",
-       to_char(u.ultimo_pagamento, ${FORMATO_DATA_HORA}) AS "ultimoPagamento",
-       to_char(u.ultima_falha_cobranca, ${FORMATO_DATA_HORA}) AS "ultimaFalhaCobranca",
-       u.motivo_falha AS "motivoFalha",
-       u.tentativas,
-       u.card_final AS "cartaoFinal",
-       u.card_bandeira AS "cartaoBandeira",
+       -- assinatura: assinatura viva (view v_assinatura_cliente, migration 0014)
+       v.plano,
+       v.valor_centavos AS "valorPlano",
+       v.situacao AS status,
+       v.status_recorrencia AS "statusAssinatura",
+       to_char(v.trial_ate AT TIME ZONE 'America/Sao_Paulo', ${FORMATO_DATA}) AS "trialExpiraEm",
+       to_char(v.assinatura_ativada_em, ${FORMATO_DATA_HORA}) AS "assinaturaAtivadaEm",
+       v.proxima_cobranca AS "proximaCobranca",
+       to_char(v.ultimo_pagamento AT TIME ZONE 'America/Sao_Paulo', ${FORMATO_DATA_HORA}) AS "ultimoPagamento",
+       to_char(v.ultima_falha_cobranca, ${FORMATO_DATA_HORA}) AS "ultimaFalhaCobranca",
+       v.motivo_falha AS "motivoFalha",
+       v.tentativas,
+       v.card_final AS "cartaoFinal",
+       v.card_bandeira AS "cartaoBandeira",
 
        (SELECT count(*)::int FROM bora_mei_core.lancamentos l WHERE l.usuario_id = u.id) AS "totalLancamentos",
        (SELECT count(*)::int FROM bora_mei_core.lancamentos l
@@ -323,6 +328,7 @@ export async function obterUsuario(id: number): Promise<UsuarioDetalhe | null> {
        to_char(${HORA_BRASILIA('mensagens.ultima')}, ${FORMATO_DATA_HORA}) AS "ultimaMensagemWhatsapp"
      FROM bora_mei_core.usuarios u
      CROSS JOIN mensagens
+     LEFT JOIN bora_mei_core.v_assinatura_cliente v ON v.usuario_id = u.id
      LEFT JOIN LATERAL (
        SELECT c.status, c.valido_ate, c.data_upload
          FROM bora_mei_core.certificados_digitais c

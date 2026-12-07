@@ -51,7 +51,7 @@ export default async function AdminUsuarioDetalhePage({ params }: { params: Prom
     { label: "Plano", valor: u.plano },
     { label: "Valor", valor: formatarCentavos(u.valorPlano) },
     { label: "Status", valor: <StatusBadge status={u.status} /> },
-    { label: "Status da assinatura", valor: u.statusAssinatura },
+    { label: "Pix Automático", valor: u.statusAssinatura },
     { label: "Trial expira em", valor: u.trialExpiraEm },
     { label: "Assinatura ativada em", valor: u.assinaturaAtivadaEm },
     { label: "Próxima cobrança", valor: formatarDataIso(u.proximaCobranca) },

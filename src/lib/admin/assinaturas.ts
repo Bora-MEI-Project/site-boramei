@@ -4,24 +4,35 @@ import { exigirAdmin } from '@/lib/dal';
 // ─────────────────────────────────────────────────────────────
 // Consultas da tela /admin/assinaturas. Toda função começa com exigirAdmin().
 //
-// Fontes: usuarios (situação, plano, cartão, recorrência Pix e próxima cobrança,
-// mantidos pelo checkout e pelos fluxos do n8n) e cobrancas_pix (cada Pix gerado
-// na Efí: 'cob' = 1ª mensalidade no checkout, 'cobr' = débito do Pix Automático,
-// 'renv' = Pix de renovação). "Hoje" é sempre a data de Brasília.
+// Fontes (migração de assinaturas, fase 2): a assinatura viva de cada cliente vem
+// da view v_assinatura_cliente (assinaturas + planos + último pagamento em
+// cobrancas; de usuarios só nome/e-mail/conta interna) e as cobranças vêm de
+// cobrancas (histórico único de cartão e Pix). "Hoje" é sempre a data de Brasília.
 // ─────────────────────────────────────────────────────────────
 
 const HOJE = `(NOW() AT TIME ZONE 'America/Sao_Paulo')::date`;
 
 export type FormaPagamento = 'cartao' | 'pix_automatico' | 'pix';
-export type SituacaoAssinatura = 'suspensa' | 'aguardando' | 'atrasada' | 'teste' | 'vence_em_breve' | 'em_dia';
+export type SituacaoAssinatura =
+  | 'suspensa'
+  | 'aguardando'
+  | 'pendente'
+  | 'atrasada'
+  | 'teste'
+  | 'vence_em_breve'
+  | 'em_dia';
 
 export interface Assinante {
   id: number;
   nome: string;
-  status: string;
+  /** status da assinatura: trial, ativa, inadimplente ou null (1º pagamento ainda não caiu) */
+  status: string | null;
+  /** situação base da view: suspensa, aguardando, pendente, teste, ativa */
+  situacaoBase: string;
   plano: string | null;
   valorCentavos: number | null;
-  forma: FormaPagamento;
+  /** null = ainda sem forma de pagamento (ex.: pré-cadastro em teste grátis) */
+  forma: FormaPagamento | null;
   cartaoFinal: string | null;
   /** status da recorrência Pix na Efí, como o banco sabe (APROVADA, CANCELADA, pendente…) */
   statusRecorrencia: string | null;
@@ -47,10 +58,11 @@ export interface Assinante {
 type AssinanteRow = Omit<Assinante, 'situacao'>;
 
 function situacaoDe(a: AssinanteRow): SituacaoAssinatura {
-  if (a.status === 'suspenso') return 'suspensa';
-  if (a.status === 'aguardando_pagamento') return 'aguardando';
+  if (a.situacaoBase === 'suspensa') return 'suspensa';
+  if (a.situacaoBase === 'aguardando') return 'aguardando';
+  if (a.situacaoBase === 'pendente') return 'pendente';
   if (a.diasParaVencer !== null && a.diasParaVencer < 0) return 'atrasada';
-  if (a.status === 'trial') return 'teste';
+  if (a.situacaoBase === 'teste') return 'teste';
   if (a.diasParaVencer !== null && a.diasParaVencer <= 7) return 'vence_em_breve';
   return 'em_dia';
 }
@@ -61,37 +73,30 @@ export async function listarAssinantes(): Promise<Assinante[]> {
 
   const linhas = await query<AssinanteRow>(
     `SELECT
-       u.id, u.nome, u.status,
-       u.plano_ativo AS plano,
-       u.valor_plano AS "valorCentavos",
-       CASE
-         WHEN u.card_id IS NOT NULL THEN 'cartao'
-         WHEN u.status_assinatura = 'APROVADA' AND u.efi_id_rec IS NOT NULL THEN 'pix_automatico'
-         ELSE 'pix'
-       END AS forma,
-       u.card_final AS "cartaoFinal",
-       CASE WHEN u.efi_id_rec IS NOT NULL THEN u.status_assinatura END AS "statusRecorrencia",
-       u.data_proxima_cobranca AS "proximaCobranca",
-       (u.data_proxima_cobranca - ${HOJE})::int AS "diasParaVencer",
-       COALESCE(u.tentativas, 0)::int AS tentativas,
-       to_char(u.ultimo_pagamento, 'DD/MM/YYYY') AS "ultimoPagamento",
+       v.usuario_id AS id, v.nome, v.status, v.situacao AS "situacaoBase",
+       v.plano,
+       v.valor_centavos AS "valorCentavos",
+       v.forma,
+       v.card_final AS "cartaoFinal",
+       v.status_recorrencia AS "statusRecorrencia",
+       v.proxima_cobranca AS "proximaCobranca",
+       (v.proxima_cobranca - ${HOJE})::int AS "diasParaVencer",
+       v.tentativas::int AS tentativas,
+       to_char(v.ultimo_pagamento AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') AS "ultimoPagamento",
        (SELECT c.vencimento FROM bora_mei_core.cobrancas c
-          JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
-         WHERE a.usuario_id = u.id AND c.origem = 'debito_automatico' AND c.status = 'pendente'
+         WHERE c.assinatura_id = v.assinatura_id AND c.origem = 'debito_automatico' AND c.status = 'pendente'
          ORDER BY c.vencimento DESC LIMIT 1) AS "debitoAgendado",
        EXISTS (SELECT 1 FROM bora_mei_core.cobrancas c
-                 JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
-                WHERE a.usuario_id = u.id AND c.metodo = 'pix' AND c.origem IN ('checkout', 'renovacao')
+                WHERE c.assinatura_id = v.assinatura_id AND c.metodo = 'pix' AND c.origem IN ('checkout', 'renovacao')
                   AND c.status = 'pendente' AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto",
-       u.conta_interna AS "contaInterna",
-       to_char(u.ultima_falha_cobranca, 'DD/MM/YYYY') AS "ultimaFalha",
-       u.motivo_falha AS "motivoFalha",
-       to_char(u.trial_expira_em, 'YYYY-MM-DD') AS "testeAte",
-       (u.trial_expira_em::date - ${HOJE})::int AS "diasTesteRestantes"
-     FROM bora_mei_core.usuarios u
-     WHERE u.plano_ativo IS NOT NULL
-       AND u.status IN ('ativo', 'trial', 'aguardando_pagamento', 'suspenso', 'pendente')
-     ORDER BY u.data_proxima_cobranca ASC NULLS LAST, u.id DESC`
+       v.conta_interna AS "contaInterna",
+       to_char(v.ultima_falha_cobranca, 'DD/MM/YYYY') AS "ultimaFalha",
+       v.motivo_falha AS "motivoFalha",
+       to_char(v.trial_ate AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS "testeAte",
+       ((v.trial_ate AT TIME ZONE 'America/Sao_Paulo')::date - ${HOJE})::int AS "diasTesteRestantes"
+     FROM bora_mei_core.v_assinatura_cliente v
+     WHERE COALESCE(v.status, '') <> 'cancelada'
+     ORDER BY v.proxima_cobranca ASC NULLS LAST, v.usuario_id DESC`
   );
 
   return linhas.map((a) => ({ ...a, situacao: situacaoDe(a) }));
@@ -120,18 +125,18 @@ export async function obterResumoCobrancas(): Promise<ResumoCobrancas> {
        SELECT date_trunc('month', NOW() AT TIME ZONE 'America/Sao_Paulo') AS inicio
      ),
      clientes AS (
-       SELECT * FROM bora_mei_core.usuarios WHERE NOT conta_interna
+       SELECT * FROM bora_mei_core.v_assinatura_cliente WHERE NOT conta_interna
      ),
      do_mes AS (
        SELECT c.metodo, c.status, c.valor_centavos FROM bora_mei_core.cobrancas c
          JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
-         JOIN clientes u ON u.id = a.usuario_id, mes
+         JOIN bora_mei_core.usuarios u ON u.id = a.usuario_id AND NOT u.conta_interna, mes
         WHERE (COALESCE(c.paga_em, c.created_at) AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
      )
      SELECT
-       (SELECT count(*)::int FROM clientes WHERE status = 'ativo' AND plano_ativo IS NOT NULL) AS pagantes,
-       (SELECT count(*)::int FROM clientes WHERE status = 'trial' AND plano_ativo IS NOT NULL) AS "emTeste",
-       (SELECT COALESCE(sum(valor_plano), 0)::int FROM clientes WHERE status = 'ativo') AS "mrrCentavos",
+       (SELECT count(*)::int FROM clientes WHERE status = 'ativa') AS pagantes,
+       (SELECT count(*)::int FROM clientes WHERE status = 'trial') AS "emTeste",
+       (SELECT COALESCE(sum(valor_centavos), 0)::int FROM clientes WHERE status = 'ativa') AS "mrrCentavos",
        (SELECT COALESCE(sum(valor_centavos), 0)::int FROM do_mes WHERE metodo = 'pix' AND status = 'paga') AS "recebidoPixMesCentavos",
        (SELECT count(*)::int FROM do_mes WHERE metodo = 'pix' AND status = 'paga') AS "pagamentosPixMes",
        (SELECT COALESCE(sum(valor_centavos), 0)::int FROM do_mes WHERE metodo = 'cartao' AND status = 'paga') AS "recebidoCartaoMesCentavos",
@@ -171,24 +176,26 @@ export async function obterMovimentoMes(): Promise<MovimentoMes> {
               NOW() AT TIME ZONE 'America/Sao_Paulo' AS agora
      ),
      clientes AS (
-       SELECT * FROM bora_mei_core.usuarios WHERE NOT conta_interna AND plano_ativo IS NOT NULL
+       SELECT * FROM bora_mei_core.v_assinatura_cliente WHERE NOT conta_interna
      )
      SELECT
-       (SELECT count(*)::int FROM clientes u, mes WHERE u.assinatura_ativada_em >= mes.inicio) AS "novosPagantes",
+       (SELECT count(*)::int FROM clientes v, mes WHERE v.assinatura_ativada_em >= mes.inicio) AS "novosPagantes",
        (SELECT count(*)::int FROM bora_mei_core.cobrancas c
-          JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
-          JOIN clientes u ON u.id = a.usuario_id, mes
+          JOIN clientes v ON v.assinatura_id = c.assinatura_id, mes
          WHERE c.status = 'paga' AND COALESCE(c.origem, '') <> 'checkout'
            AND (c.paga_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
-           AND (u.assinatura_ativada_em IS NULL OR u.assinatura_ativada_em < mes.inicio)) AS "renovacoesPagas",
-       (SELECT count(*)::int FROM clientes u, mes
-         WHERE u.trial_expira_em >= mes.inicio AND u.trial_expira_em < mes.agora) AS "testesTerminados",
-       (SELECT count(*)::int FROM clientes u, mes
-         WHERE u.trial_expira_em >= mes.inicio AND u.trial_expira_em < mes.agora
-           AND u.status <> 'ativo') AS "testesSemPagar",
-       (SELECT count(*)::int FROM clientes WHERE status = 'suspenso') AS "suspensosAgora",
-       (SELECT count(*)::int FROM clientes WHERE status = 'aguardando_pagamento') AS "aguardandoAgora",
-       (SELECT count(*)::int FROM bora_mei_core.assinaturas a JOIN clientes u ON u.id = a.usuario_id, mes
+           AND (v.assinatura_ativada_em IS NULL OR v.assinatura_ativada_em < mes.inicio)) AS "renovacoesPagas",
+       (SELECT count(*)::int FROM clientes v, mes
+         WHERE (v.trial_ate AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
+           AND (v.trial_ate AT TIME ZONE 'America/Sao_Paulo') < mes.agora) AS "testesTerminados",
+       (SELECT count(*)::int FROM clientes v, mes
+         WHERE (v.trial_ate AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
+           AND (v.trial_ate AT TIME ZONE 'America/Sao_Paulo') < mes.agora
+           AND COALESCE(v.status, '') <> 'ativa') AS "testesSemPagar",
+       (SELECT count(*)::int FROM clientes WHERE situacao = 'suspensa') AS "suspensosAgora",
+       (SELECT count(*)::int FROM clientes WHERE situacao = 'aguardando') AS "aguardandoAgora",
+       (SELECT count(*)::int FROM bora_mei_core.assinaturas a
+          JOIN bora_mei_core.usuarios u ON u.id = a.usuario_id AND NOT u.conta_interna, mes
          WHERE (a.cancelada_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
            AND COALESCE(a.motivo_cancelamento, '') NOT ILIKE 'Substitu%'
            AND COALESCE(a.status_assinatura, '') <> 'substituida') AS "canceladasMes"`

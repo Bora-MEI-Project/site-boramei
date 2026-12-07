@@ -44,3 +44,7 @@ next-env.d.ts
 n8n-backup/
 
 graphify-out/
+
+# pesquisas locais (deep research): relatórios e anotações, fora do repositório
+reports/
+research_notes/

@@ -75,12 +75,14 @@ export async function listarAssinantes(): Promise<Assinante[]> {
        (u.data_proxima_cobranca - ${HOJE})::int AS "diasParaVencer",
        COALESCE(u.tentativas, 0)::int AS tentativas,
        to_char(u.ultimo_pagamento, 'DD/MM/YYYY') AS "ultimoPagamento",
-       (SELECT c.vencimento FROM bora_mei_core.cobrancas_pix c
-         WHERE c.usuario_id = u.id AND c.tipo = 'cobr' AND c.status NOT IN ('CONCLUIDA', 'NAO_PAGA')
+       (SELECT c.vencimento FROM bora_mei_core.cobrancas c
+          JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
+         WHERE a.usuario_id = u.id AND c.origem = 'debito_automatico' AND c.status = 'pendente'
          ORDER BY c.vencimento DESC LIMIT 1) AS "debitoAgendado",
-       EXISTS (SELECT 1 FROM bora_mei_core.cobrancas_pix c
-                WHERE c.usuario_id = u.id AND c.tipo IN ('renv', 'cob') AND c.status = 'ATIVA'
-                  AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto",
+       EXISTS (SELECT 1 FROM bora_mei_core.cobrancas c
+                 JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
+                WHERE a.usuario_id = u.id AND c.metodo = 'pix' AND c.origem IN ('checkout', 'renovacao')
+                  AND c.status = 'pendente' AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto",
        u.conta_interna AS "contaInterna",
        to_char(u.ultima_falha_cobranca, 'DD/MM/YYYY') AS "ultimaFalha",
        u.motivo_falha AS "motivoFalha",
@@ -100,9 +102,9 @@ export interface ResumoCobrancas {
   emTeste: number;
   /** Receita mensal contratada: soma dos planos de quem está ativo. */
   mrrCentavos: number;
+  /** Tudo sai de cobrancas (histórico único: cartão gravado pelo n8n, Pix espelhado de cobrancas_pix). */
   recebidoPixMesCentavos: number;
   pagamentosPixMes: number;
-  /** Cobranças de cartão pagas no mês (tabela cobrancas, gravada pelo n8n a cada cobrança no PagBank). */
   recebidoCartaoMesCentavos: number;
   pagamentosCartaoMes: number;
   /** Cobranças de cartão recusadas no mês. */
@@ -120,27 +122,21 @@ export async function obterResumoCobrancas(): Promise<ResumoCobrancas> {
      clientes AS (
        SELECT * FROM bora_mei_core.usuarios WHERE NOT conta_interna
      ),
-     pix_pagos AS (
-       SELECT c.valor FROM bora_mei_core.cobrancas_pix c
-         JOIN clientes u ON u.id = c.usuario_id, mes
-        WHERE c.status = 'CONCLUIDA' AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
-     ),
-     cartao_mes AS (
-       SELECT c.status, c.valor_centavos FROM bora_mei_core.cobrancas c
+     do_mes AS (
+       SELECT c.metodo, c.status, c.valor_centavos FROM bora_mei_core.cobrancas c
          JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
          JOIN clientes u ON u.id = a.usuario_id, mes
-        WHERE c.metodo = 'cartao'
-          AND (COALESCE(c.paga_em, c.created_at) AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
+        WHERE (COALESCE(c.paga_em, c.created_at) AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
      )
      SELECT
        (SELECT count(*)::int FROM clientes WHERE status = 'ativo' AND plano_ativo IS NOT NULL) AS pagantes,
        (SELECT count(*)::int FROM clientes WHERE status = 'trial' AND plano_ativo IS NOT NULL) AS "emTeste",
        (SELECT COALESCE(sum(valor_plano), 0)::int FROM clientes WHERE status = 'ativo') AS "mrrCentavos",
-       (SELECT COALESCE(round(sum(valor) * 100), 0)::int FROM pix_pagos) AS "recebidoPixMesCentavos",
-       (SELECT count(*)::int FROM pix_pagos) AS "pagamentosPixMes",
-       (SELECT COALESCE(sum(valor_centavos), 0)::int FROM cartao_mes WHERE status = 'paga') AS "recebidoCartaoMesCentavos",
-       (SELECT count(*)::int FROM cartao_mes WHERE status = 'paga') AS "pagamentosCartaoMes",
-       (SELECT count(*)::int FROM cartao_mes WHERE status = 'falhou') AS "recusasCartaoMes"`
+       (SELECT COALESCE(sum(valor_centavos), 0)::int FROM do_mes WHERE metodo = 'pix' AND status = 'paga') AS "recebidoPixMesCentavos",
+       (SELECT count(*)::int FROM do_mes WHERE metodo = 'pix' AND status = 'paga') AS "pagamentosPixMes",
+       (SELECT COALESCE(sum(valor_centavos), 0)::int FROM do_mes WHERE metodo = 'cartao' AND status = 'paga') AS "recebidoCartaoMesCentavos",
+       (SELECT count(*)::int FROM do_mes WHERE metodo = 'cartao' AND status = 'paga') AS "pagamentosCartaoMes",
+       (SELECT count(*)::int FROM do_mes WHERE metodo = 'cartao' AND status = 'falhou') AS "recusasCartaoMes"`
   );
 
   return linha;
@@ -149,7 +145,7 @@ export async function obterResumoCobrancas(): Promise<ResumoCobrancas> {
 export interface MovimentoMes {
   /** 1ª mensalidade paga neste mês (cliente novo ou que saiu do teste e pagou). */
   novosPagantes: number;
-  /** Mensalidades pagas no mês por quem já era assinante (Pix confirmados + cartão pelo último pagamento). */
+  /** Mensalidades pagas no mês por quem já era assinante (cartão e Pix, fora a 1ª mensalidade do checkout). */
   renovacoesPagas: number;
   /** Testes grátis que terminaram neste mês… */
   testesTerminados: number;
@@ -179,15 +175,12 @@ export async function obterMovimentoMes(): Promise<MovimentoMes> {
      )
      SELECT
        (SELECT count(*)::int FROM clientes u, mes WHERE u.assinatura_ativada_em >= mes.inicio) AS "novosPagantes",
-       (SELECT count(*)::int FROM bora_mei_core.cobrancas_pix c JOIN clientes u ON u.id = c.usuario_id, mes
-         WHERE c.status = 'CONCLUIDA' AND c.tipo IN ('cobr', 'renv')
-           AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio)
-       + (SELECT count(*)::int FROM bora_mei_core.cobrancas c
-            JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
-            JOIN clientes u ON u.id = a.usuario_id, mes
-           WHERE c.metodo = 'cartao' AND c.status = 'paga'
-             AND (c.paga_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
-             AND (u.assinatura_ativada_em IS NULL OR u.assinatura_ativada_em < mes.inicio)) AS "renovacoesPagas",
+       (SELECT count(*)::int FROM bora_mei_core.cobrancas c
+          JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
+          JOIN clientes u ON u.id = a.usuario_id, mes
+         WHERE c.status = 'paga' AND COALESCE(c.origem, '') <> 'checkout'
+           AND (c.paga_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
+           AND (u.assinatura_ativada_em IS NULL OR u.assinatura_ativada_em < mes.inicio)) AS "renovacoesPagas",
        (SELECT count(*)::int FROM clientes u, mes
          WHERE u.trial_expira_em >= mes.inicio AND u.trial_expira_em < mes.agora) AS "testesTerminados",
        (SELECT count(*)::int FROM clientes u, mes
@@ -204,71 +197,72 @@ export async function obterMovimentoMes(): Promise<MovimentoMes> {
   return linha;
 }
 
-export type TipoCobrancaPix = 'cob' | 'cobr' | 'renv';
+export type OrigemCobranca = 'checkout' | 'renovacao' | 'debito_automatico';
 
-export interface CobrancaPix {
+export interface Cobranca {
   id: number;
   usuarioId: number;
   nome: string | null;
-  tipo: TipoCobrancaPix | string;
-  valor: string;
-  /** CONCLUIDA, ATIVA, CRIADA, NAO_PAGA… */
-  status: string;
-  /** "YYYY-MM-DD" */
-  vencimento: string | null;
-  pagoEm: string | null;
-  criadaEm: string;
-}
-
-/** Pix gerados na Efí nos últimos `dias` dias (pelo vencimento ou pela criação). */
-export async function listarCobrancasPix(dias = 60): Promise<CobrancaPix[]> {
-  await exigirAdmin();
-
-  return query<CobrancaPix>(
-    `SELECT c.id, c.usuario_id AS "usuarioId", u.nome, c.tipo, c.valor::text AS valor, c.status,
-            c.vencimento,
-            to_char(c.pago_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS "pagoEm",
-            to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS "criadaEm"
-       FROM bora_mei_core.cobrancas_pix c
-       LEFT JOIN bora_mei_core.usuarios u ON u.id = c.usuario_id
-      WHERE c.created_at >= NOW() - make_interval(days => $1::int)
-         OR c.vencimento >= ${HOJE} - $1::int
-      ORDER BY COALESCE(c.vencimento, c.created_at::date) DESC, c.id DESC`,
-    [dias]
-  );
-}
-
-export interface CobrancaCartao {
-  id: number;
-  usuarioId: number;
-  nome: string | null;
+  contaInterna: boolean;
+  metodo: 'cartao' | 'pix';
+  /** de onde veio a cobrança (null nas de cartão gravadas antes da migration 0013) */
+  origem: OrigemCobranca | null;
   valorCentavos: number;
-  /** paga, falhou, pendente (em análise antifraude) ou estornada */
+  /** paga, falhou, pendente (Pix em aberto, débito agendado ou cartão em análise) ou estornada */
   status: string;
   motivoFalha: string | null;
-  /** "YYYY-MM-DD" — a data que estava sendo cobrada */
+  /** "YYYY-MM-DD" — a mensalidade que estava sendo cobrada */
   vencimento: string | null;
   pagaEm: string | null;
   criadaEm: string;
 }
 
 /**
- * Cobranças no cartão (PagBank) dos últimos `dias` dias, da tabela cobrancas: o n8n grava uma
- * linha a cada tentativa (renovação mensal e cobrança imediata do checkout) desde 07/12/2026.
+ * Histórico único de cobranças (cartão e Pix) dos últimos `dias` dias, pela criação ou pelo
+ * vencimento. Cartão: gravado pelo n8n a cada tentativa no PagBank desde 07/12/2026. Pix:
+ * espelhado de cobrancas_pix por trigger (migration 0013), com o histórico anterior.
  */
-export async function listarCobrancasCartao(dias = 60): Promise<CobrancaCartao[]> {
+export async function listarCobrancas(dias = 60): Promise<Cobranca[]> {
   await exigirAdmin();
 
-  return query<CobrancaCartao>(
-    `SELECT c.id, a.usuario_id AS "usuarioId", u.nome, c.valor_centavos AS "valorCentavos", c.status,
+  return query<Cobranca>(
+    `SELECT c.id, a.usuario_id AS "usuarioId", u.nome, COALESCE(u.conta_interna, false) AS "contaInterna",
+            c.metodo, c.origem, c.valor_centavos AS "valorCentavos", c.status,
             c.motivo_falha AS "motivoFalha", c.vencimento,
             to_char(c.paga_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS "pagaEm",
             to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS "criadaEm"
        FROM bora_mei_core.cobrancas c
        JOIN bora_mei_core.assinaturas a ON a.id = c.assinatura_id
        LEFT JOIN bora_mei_core.usuarios u ON u.id = a.usuario_id
-      WHERE c.metodo = 'cartao' AND c.created_at >= NOW() - make_interval(days => $1::int)
-      ORDER BY c.created_at DESC, c.id DESC`,
+      WHERE c.created_at >= NOW() - make_interval(days => $1::int)
+         OR c.vencimento >= ${HOJE} - $1::int
+      ORDER BY COALESCE(c.paga_em, c.created_at) DESC, c.id DESC`,
     [dias]
+  );
+}
+
+export interface DivergenciaAssinatura {
+  usuarioId: number;
+  nome: string | null;
+  contaInterna: boolean;
+  campo: string;
+  emUsuarios: string | null;
+  emAssinaturas: string | null;
+}
+
+/**
+ * Onde usuarios (o que os fluxos do n8n gravam hoje) e a assinatura viva não batem — view
+ * v_assinaturas_divergencias, migration 0011. Fica vazia depois de sincronizar_assinaturas();
+ * volta a ter linhas quando um fluxo muda usuarios sem mudar assinaturas (fase 2 da migração).
+ */
+export async function listarDivergenciasAssinaturas(): Promise<DivergenciaAssinatura[]> {
+  await exigirAdmin();
+
+  return query<DivergenciaAssinatura>(
+    `SELECT d.usuario_id AS "usuarioId", u.nome, COALESCE(u.conta_interna, false) AS "contaInterna",
+            d.campo, d.em_usuarios AS "emUsuarios", d.em_assinaturas AS "emAssinaturas"
+       FROM bora_mei_core.v_assinaturas_divergencias d
+       LEFT JOIN bora_mei_core.usuarios u ON u.id = d.usuario_id
+      ORDER BY u.conta_interna, u.nome, d.campo`
   );
 }

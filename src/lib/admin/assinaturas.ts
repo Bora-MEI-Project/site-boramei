@@ -33,6 +33,14 @@ export interface Assinante {
   /** "YYYY-MM-DD" do débito automático já agendado na Efí, se houver */
   debitoAgendado: string | null;
   pixEmAberto: boolean;
+  /** Conta da equipe ou de teste: aparece na lista, mas não entra em números nem pendências. */
+  contaInterna: boolean;
+  /** Última recusa de cobrança no cartão ("DD/MM/YYYY") e o motivo que o PagBank deu. */
+  ultimaFalha: string | null;
+  motivoFalha: string | null;
+  /** Fim do teste grátis ("YYYY-MM-DD") e quantos dias faltam (negativo = já terminou). */
+  testeAte: string | null;
+  diasTesteRestantes: number | null;
   situacao: SituacaoAssinatura;
 }
 
@@ -72,7 +80,12 @@ export async function listarAssinantes(): Promise<Assinante[]> {
          ORDER BY c.vencimento DESC LIMIT 1) AS "debitoAgendado",
        EXISTS (SELECT 1 FROM bora_mei_core.cobrancas_pix c
                 WHERE c.usuario_id = u.id AND c.tipo IN ('renv', 'cob') AND c.status = 'ATIVA'
-                  AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto"
+                  AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto",
+       u.conta_interna AS "contaInterna",
+       to_char(u.ultima_falha_cobranca, 'DD/MM/YYYY') AS "ultimaFalha",
+       u.motivo_falha AS "motivoFalha",
+       to_char(u.trial_expira_em, 'YYYY-MM-DD') AS "testeAte",
+       (u.trial_expira_em::date - ${HOJE})::int AS "diasTesteRestantes"
      FROM bora_mei_core.usuarios u
      WHERE u.plano_ativo IS NOT NULL
        AND u.status IN ('ativo', 'trial', 'aguardando_pagamento', 'suspenso', 'pendente')
@@ -97,22 +110,84 @@ export interface ResumoCobrancas {
 export async function obterResumoCobrancas(): Promise<ResumoCobrancas> {
   await exigirAdmin();
 
+  // Contas internas (equipe/testes) ficam fora de todos os números.
   const [linha] = await query<ResumoCobrancas>(
     `WITH mes AS (
        SELECT date_trunc('month', NOW() AT TIME ZONE 'America/Sao_Paulo') AS inicio
+     ),
+     clientes AS (
+       SELECT * FROM bora_mei_core.usuarios WHERE NOT conta_interna
+     ),
+     pix_pagos AS (
+       SELECT c.valor FROM bora_mei_core.cobrancas_pix c
+         JOIN clientes u ON u.id = c.usuario_id, mes
+        WHERE c.status = 'CONCLUIDA' AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
      )
      SELECT
-       (SELECT count(*)::int FROM bora_mei_core.usuarios WHERE status = 'ativo' AND plano_ativo IS NOT NULL) AS pagantes,
-       (SELECT count(*)::int FROM bora_mei_core.usuarios WHERE status = 'trial' AND plano_ativo IS NOT NULL) AS "emTeste",
-       (SELECT COALESCE(sum(valor_plano), 0)::int FROM bora_mei_core.usuarios WHERE status = 'ativo') AS "mrrCentavos",
-       (SELECT COALESCE(round(sum(c.valor) * 100), 0)::int FROM bora_mei_core.cobrancas_pix c, mes
-         WHERE c.status = 'CONCLUIDA' AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio) AS "recebidoPixMesCentavos",
-       (SELECT count(*)::int FROM bora_mei_core.cobrancas_pix c, mes
-         WHERE c.status = 'CONCLUIDA' AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio) AS "pagamentosPixMes",
-       (SELECT COALESCE(sum(u.valor_plano), 0)::int FROM bora_mei_core.usuarios u, mes
+       (SELECT count(*)::int FROM clientes WHERE status = 'ativo' AND plano_ativo IS NOT NULL) AS pagantes,
+       (SELECT count(*)::int FROM clientes WHERE status = 'trial' AND plano_ativo IS NOT NULL) AS "emTeste",
+       (SELECT COALESCE(sum(valor_plano), 0)::int FROM clientes WHERE status = 'ativo') AS "mrrCentavos",
+       (SELECT COALESCE(round(sum(valor) * 100), 0)::int FROM pix_pagos) AS "recebidoPixMesCentavos",
+       (SELECT count(*)::int FROM pix_pagos) AS "pagamentosPixMes",
+       (SELECT COALESCE(sum(u.valor_plano), 0)::int FROM clientes u, mes
          WHERE u.card_id IS NOT NULL AND u.ultimo_pagamento >= mes.inicio) AS "recebidoCartaoMesCentavos",
-       (SELECT count(*)::int FROM bora_mei_core.usuarios u, mes
+       (SELECT count(*)::int FROM clientes u, mes
          WHERE u.card_id IS NOT NULL AND u.ultimo_pagamento >= mes.inicio) AS "pagamentosCartaoMes"`
+  );
+
+  return linha;
+}
+
+export interface MovimentoMes {
+  /** 1ª mensalidade paga neste mês (cliente novo ou que saiu do teste e pagou). */
+  novosPagantes: number;
+  /** Mensalidades pagas no mês por quem já era assinante (Pix confirmados + cartão pelo último pagamento). */
+  renovacoesPagas: number;
+  /** Testes grátis que terminaram neste mês… */
+  testesTerminados: number;
+  /** …e desses, quantos continuam sem pagar. */
+  testesSemPagar: number;
+  suspensosAgora: number;
+  aguardandoAgora: number;
+  /** Assinaturas canceladas no mês (sem contar as trocadas por outra forma de pagamento). */
+  canceladasMes: number;
+}
+
+/**
+ * Movimento do mês corrente. Não existe um registro de eventos com data (quando alguém foi
+ * suspenso, reativou…), então os números saem do que o banco guarda: data da 1ª ativação,
+ * pagamentos confirmados, fim do teste e cancelamentos da tabela assinaturas.
+ */
+export async function obterMovimentoMes(): Promise<MovimentoMes> {
+  await exigirAdmin();
+
+  const [linha] = await query<MovimentoMes>(
+    `WITH mes AS (
+       SELECT date_trunc('month', NOW() AT TIME ZONE 'America/Sao_Paulo') AS inicio,
+              NOW() AT TIME ZONE 'America/Sao_Paulo' AS agora
+     ),
+     clientes AS (
+       SELECT * FROM bora_mei_core.usuarios WHERE NOT conta_interna AND plano_ativo IS NOT NULL
+     )
+     SELECT
+       (SELECT count(*)::int FROM clientes u, mes WHERE u.assinatura_ativada_em >= mes.inicio) AS "novosPagantes",
+       (SELECT count(*)::int FROM bora_mei_core.cobrancas_pix c JOIN clientes u ON u.id = c.usuario_id, mes
+         WHERE c.status = 'CONCLUIDA' AND c.tipo IN ('cobr', 'renv')
+           AND (c.pago_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio)
+       + (SELECT count(*)::int FROM clientes u, mes
+           WHERE u.card_id IS NOT NULL AND u.ultimo_pagamento >= mes.inicio
+             AND (u.assinatura_ativada_em IS NULL OR u.assinatura_ativada_em < mes.inicio)) AS "renovacoesPagas",
+       (SELECT count(*)::int FROM clientes u, mes
+         WHERE u.trial_expira_em >= mes.inicio AND u.trial_expira_em < mes.agora) AS "testesTerminados",
+       (SELECT count(*)::int FROM clientes u, mes
+         WHERE u.trial_expira_em >= mes.inicio AND u.trial_expira_em < mes.agora
+           AND u.status <> 'ativo') AS "testesSemPagar",
+       (SELECT count(*)::int FROM clientes WHERE status = 'suspenso') AS "suspensosAgora",
+       (SELECT count(*)::int FROM clientes WHERE status = 'aguardando_pagamento') AS "aguardandoAgora",
+       (SELECT count(*)::int FROM bora_mei_core.assinaturas a JOIN clientes u ON u.id = a.usuario_id, mes
+         WHERE (a.cancelada_em AT TIME ZONE 'America/Sao_Paulo') >= mes.inicio
+           AND COALESCE(a.motivo_cancelamento, '') NOT ILIKE 'Substitu%'
+           AND COALESCE(a.status_assinatura, '') <> 'substituida') AS "canceladasMes"`
   );
 
   return linha;

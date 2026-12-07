@@ -3,6 +3,7 @@ import { CreditCard, AlertTriangle, ChevronRight } from "lucide-react";
 import {
   listarAssinantes,
   listarCobrancasPix,
+  obterMovimentoMes,
   obterResumoCobrancas,
   type Assinante,
   type CobrancaPix,
@@ -59,8 +60,26 @@ function Selo({ rotulo, classe }: { rotulo: string; classe: string }) {
 
 /** Precisa de alguém olhar: atrasado/suspenso, ou vence em 7 dias pagando por Pix sem débito automático. */
 function precisaAtencao(a: Assinante): boolean {
+  if (a.contaInterna) return false;
   if (["suspensa", "aguardando", "atrasada"].includes(a.situacao)) return true;
   return a.forma === "pix" && a.status === "ativo" && a.diasParaVencer !== null && a.diasParaVencer <= 7;
+}
+
+/** Teste grátis que termina nos próximos 7 dias (ou já terminou e ainda está como teste). */
+function testeTerminando(a: Assinante): boolean {
+  return !a.contaInterna && a.status === "trial" && a.diasTesteRestantes !== null && a.diasTesteRestantes <= 7;
+}
+
+/** Em teste sem cartão e sem Pix Automático: no fim do teste vai receber um Pix para pagar na mão. */
+const semFormaDePagamento = (a: Assinante): boolean => a.forma === "pix" && !a.statusRecorrencia;
+
+function fimDoTeste(a: Assinante): string {
+  if (!a.testeAte || a.diasTesteRestantes === null) return "sem data";
+  const d = a.diasTesteRestantes;
+  const data = formatarDataIso(a.testeAte);
+  if (d < 0) return `terminou ${data} (há ${-d} dia${d === -1 ? "" : "s"})`;
+  if (d === 0) return `termina hoje`;
+  return `termina ${data} (em ${d} dia${d === 1 ? "" : "s"})`;
 }
 
 function quando(a: Assinante): string {
@@ -77,16 +96,27 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
   const filtroForma = primeiro(params.forma);
   const filtroSituacao = primeiro(params.situacao);
 
-  const [resumo, assinantes, cobrancas] = await Promise.all([
+  const [resumo, movimento, assinantes, cobrancas] = await Promise.all([
     obterResumoCobrancas(),
+    obterMovimentoMes(),
     listarAssinantes(),
     listarCobrancasPix(60),
   ]);
 
   const atencao = assinantes.filter(precisaAtencao);
+  const testes = assinantes
+    .filter(testeTerminando)
+    .sort((a, b) => (a.diasTesteRestantes ?? 0) - (b.diasTesteRestantes ?? 0));
   const proximos7 = assinantes.filter(
-    (a) => a.diasParaVencer !== null && a.diasParaVencer >= 0 && a.diasParaVencer <= 7 && !precisaAtencao(a)
+    (a) =>
+      !a.contaInterna &&
+      a.status !== "trial" &&
+      a.diasParaVencer !== null &&
+      a.diasParaVencer >= 0 &&
+      a.diasParaVencer <= 7 &&
+      !precisaAtencao(a)
   );
+  const nomeMes = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "America/Sao_Paulo" }).format(new Date());
   const filtrados = assinantes.filter(
     (a) => (!filtroForma || a.forma === filtroForma) && (!filtroSituacao || a.situacao === filtroSituacao)
   );
@@ -139,6 +169,25 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
       </section>
 
       <Secao
+        titulo={`Movimento de ${nomeMes}`}
+        descricao="Sem contar contas internas. Suspensos e aguardando são a situação de agora; o resto é do mês corrente."
+      >
+        <div className="grid grid-cols-2 gap-3 px-5 pb-5 sm:grid-cols-3 lg:grid-cols-6">
+          <Numero rotulo="Novos pagantes" valor={movimento.novosPagantes} dica="1ª mensalidade paga no mês" />
+          <Numero rotulo="Renovações pagas" valor={movimento.renovacoesPagas} dica="Pix confirmados + cartão" />
+          <Numero
+            rotulo="Testes terminados"
+            valor={movimento.testesTerminados}
+            dica={`${movimento.testesSemPagar} ainda sem pagar`}
+            alerta={movimento.testesSemPagar > 0}
+          />
+          <Numero rotulo="Aguardando pagamento" valor={movimento.aguardandoAgora} alerta={movimento.aguardandoAgora > 0} />
+          <Numero rotulo="Suspensos" valor={movimento.suspensosAgora} alerta={movimento.suspensosAgora > 0} />
+          <Numero rotulo="Cancelados no mês" valor={movimento.canceladasMes} alerta={movimento.canceladasMes > 0} />
+        </div>
+      </Secao>
+
+      <Secao
         titulo="Precisa de atenção"
         descricao="Vencidos, aguardando pagamento, suspensos e quem vence em até 7 dias pagando Pix sem débito automático."
         icone={atencao.length > 0}
@@ -150,7 +199,49 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
         )}
       </Secao>
 
-      <Secao titulo="Próximas cobranças" descricao="Vencem nos próximos 7 dias (sem pendência).">
+      <Secao
+        titulo="Testes grátis terminando"
+        descricao="Terminam nos próximos 7 dias (ou já terminaram e continuam em teste). Sem cartão e sem Pix Automático, o cliente recebe um Pix para pagar no fim do teste."
+      >
+        {testes.length === 0 ? (
+          <Vazio texto="Nenhum teste terminando nos próximos 7 dias." />
+        ) : (
+          <ul className="divide-y divide-gray-100 border-t border-gray-100">
+            {testes.map((a) => (
+              <li key={a.id}>
+                <Link
+                  href={`/admin/usuarios/${a.id}`}
+                  className="flex cursor-pointer items-center gap-3 px-5 py-3 transition hover:bg-gray-50 active:scale-[0.99]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{a.nome}</p>
+                    <p className="truncate text-xs text-gray-500">
+                      {a.plano ?? "Sem plano"} · {formatarCentavos(a.valorCentavos) ?? "—"}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {semFormaDePagamento(a) ? (
+                        <Selo rotulo="Sem forma de pagamento" classe="bg-red-50 text-red-600" />
+                      ) : (
+                        <Selo {...FORMAS[a.forma]} />
+                      )}
+                    </div>
+                  </div>
+                  <p
+                    className={`shrink-0 text-right text-xs font-medium ${
+                      (a.diasTesteRestantes ?? 0) < 0 ? "text-red-600" : "text-[#111827]"
+                    }`}
+                  >
+                    {fimDoTeste(a)}
+                  </p>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Secao>
+
+      <Secao titulo="Próximas cobranças" descricao="Assinantes que vencem nos próximos 7 dias (sem pendência).">
         {proximos7.length === 0 ? <Vazio texto="Nenhuma cobrança nos próximos 7 dias." /> : <ListaAssinantes itens={proximos7} />}
       </Secao>
 
@@ -202,6 +293,16 @@ function Secao({
   );
 }
 
+function Numero({ rotulo, valor, dica, alerta }: { rotulo: string; valor: number; dica?: string; alerta?: boolean }) {
+  return (
+    <div className="rounded-xl bg-gray-50 p-3">
+      <p className="text-xs font-medium text-gray-500">{rotulo}</p>
+      <p className={`mt-0.5 text-xl font-bold tabular-nums ${alerta ? "text-red-600" : "text-[#111827]"}`}>{valor}</p>
+      {dica && <p className="mt-0.5 text-[11px] text-gray-400">{dica}</p>}
+    </div>
+  );
+}
+
 function Vazio({ texto }: { texto: string }) {
   return <p className="px-5 pb-5 text-sm italic text-gray-400">{texto}</p>;
 }
@@ -240,7 +341,14 @@ function ListaAssinantes({ itens }: { itens: Assinante[] }) {
                 <Selo {...FORMAS[a.forma]} />
                 {a.tentativas > 0 && <Selo rotulo={`${a.tentativas} tentativa${a.tentativas === 1 ? "" : "s"}`} classe="bg-gray-100 text-gray-600" />}
                 {a.pixEmAberto && <Selo rotulo="Pix em aberto" classe="bg-amber-50 text-amber-700" />}
+                {a.contaInterna && <Selo rotulo="Conta interna" classe="bg-gray-100 text-gray-500" />}
               </div>
+              {a.ultimaFalha && (
+                <p className="mt-1 truncate text-xs text-red-600">
+                  Cartão recusado em {a.ultimaFalha}
+                  {a.motivoFalha ? `: ${a.motivoFalha}` : ""}
+                </p>
+              )}
             </div>
             <div className="shrink-0 text-right text-xs">
               <p className="font-medium text-[#111827]">{quando(a)}</p>

@@ -7,14 +7,23 @@ declare global {
 }
 
 // --- CONFIGURAÇÃO ---
-// Troque por variáveis de ambiente antes de ir para produção.
-// A chave pública e a URL da API mudam entre sandbox e produção.
-const PUBLIC_KEY = process.env.NEXT_PUBLIC_PAGBANK_PUBLIC_KEY || '';
+/**
+ * Modo sandbox (NEXT_PUBLIC_PAGAMENTOS_SANDBOX=true, só para teste local): o checkout vai para os
+ * fluxos "(SANDBOX)" do n8n — PagBank sandbox, Efí homologação e banco no schema bora_mei_sandbox,
+ * sem WhatsApp. Nunca ligar no Easypanel.
+ */
+export const PAGAMENTOS_SANDBOX = process.env.NEXT_PUBLIC_PAGAMENTOS_SANDBOX === 'true';
+
+// A chave pública do PagBank (cifra o cartão no navegador) é diferente no sandbox.
+const PUBLIC_KEY = (PAGAMENTOS_SANDBOX
+  ? process.env.NEXT_PUBLIC_PAGBANK_PUBLIC_KEY_SANDBOX
+  : process.env.NEXT_PUBLIC_PAGBANK_PUBLIC_KEY) || '';
 
 const N8N_BASE = "https://n8n.boramei.cloud/webhook";
+const SUFIXO_N8N = PAGAMENTOS_SANDBOX ? '-sandbox' : '';
 /** URL real do n8n — usada só pela rota interna /api/checkout (server-side), nunca chamada direto do navegador. */
-export const URL_CHECKOUT = `${N8N_BASE}/boramei-checkout`;
-const URL_STATUS = `${N8N_BASE}/boramei-status-pedido`;
+export const URL_CHECKOUT = `${N8N_BASE}/boramei-checkout${SUFIXO_N8N}`;
+const URL_STATUS = `${N8N_BASE}/boramei-status-pedido${SUFIXO_N8N}`;
 /** O checkout do navegador fala com a nossa API route, que hasheia a senha antes de repassar ao n8n. */
 const URL_CHECKOUT_PROXY = "/api/checkout";
 

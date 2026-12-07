@@ -7,15 +7,18 @@ import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import Modal from "./Modal";
 import TermosContent from "./TermosContent";
 import PrivacidadeContent from "./PrivacidadeContent";
-import { processarCheckout, aguardarPagamento } from "@/lib/pagamentos";
+import { processarCheckout, aguardarPagamento, PAGAMENTOS_SANDBOX } from "@/lib/pagamentos";
 import type { CampanhaCheckout } from "@/lib/campanhas";
 import { gerarQrCodeDataUrl } from "@/lib/qrcode";
 import { obterPlano, PLANOS } from "@/lib/planos";
 
 const PIX_EXPIRACAO_PADRAO_SEGUNDOS = 20 * 60;
 
-const TURNSTILE_SITE_KEY =
-  process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "0x4AAAAAAD8KKEZx5RbTtcS4";
+// No sandbox usa a chave de teste da Cloudflare (sempre aprova e funciona em localhost);
+// o fluxo "(SANDBOX)" do n8n confere com o secret de teste correspondente.
+const TURNSTILE_SITE_KEY = PAGAMENTOS_SANDBOX
+  ? "1x00000000000000000000AA"
+  : process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "0x4AAAAAAD8KKEZx5RbTtcS4";
 
 /** Segundos restantes até a expiração real do Pix (devolvida pelo PagBank). */
 function segundosAteExpirar(expiraEm: string | null): number {
@@ -357,7 +360,14 @@ export default function CheckoutForm({ campanha }: CheckoutFormProps) {
       
       {/* COLUNA DA ESQUERDA: Formulário */}
       <div className="bg-white p-6 md:p-10 rounded-3xl shadow-xl border border-gray-100 md:col-span-7 space-y-6">
-        
+
+        {PAGAMENTOS_SANDBOX && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <strong>Modo sandbox:</strong> PagBank de teste e Efí homologação. Nada é cobrado e o cadastro vai
+            para o banco de teste (bora_mei_sandbox).
+          </div>
+        )}
+
         {/* Assim que o pagamento (cartão ou PIX) é confirmado, mostra a tela de sucesso */}
         {pagamentoConfirmado ? (
           <div className="flex flex-col items-center justify-center space-y-6 py-12 text-center">

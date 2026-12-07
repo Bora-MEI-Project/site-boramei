@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "node scripts/migrate.mjs && next start",
     "lint": "eslint",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:sandbox": "node scripts/sandbox-schema.mjs"
   },
   "dependencies": {
     "@marsidev/react-turnstile": "^1.5.3",

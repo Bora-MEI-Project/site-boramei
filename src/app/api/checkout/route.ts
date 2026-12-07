@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { URL_CHECKOUT } from '@/lib/pagamentos';
+import { PAGAMENTOS_SANDBOX, URL_CHECKOUT } from '@/lib/pagamentos';
 import { isPlanoId } from '@/lib/planos';
 import { buscarCampanhaValida, normalizarCodigoCampanha, registrarUsoCampanha } from '@/lib/campanhas';
 
@@ -154,7 +154,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const data: unknown = await n8nResponse.json().catch(() => null);
 
-  if (campanha && n8nResponse.ok && !pedidoRecusado(data)) {
+  // No sandbox o pedido é de teste: não conta uso da campanha (a tabela é a de produção).
+  if (campanha && n8nResponse.ok && !pedidoRecusado(data) && !PAGAMENTOS_SANDBOX) {
     // Contagem é só estatística: se falhar, não pode derrubar um checkout já aceito.
     await registrarUsoCampanha(campanha.codigo).catch(() => {});
   }

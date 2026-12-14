@@ -3,7 +3,6 @@ import { CreditCard, AlertTriangle, ChevronRight } from "lucide-react";
 import {
   listarAssinantes,
   listarCobrancas,
-  listarDivergenciasAssinaturas,
   obterMovimentoMes,
   obterResumoCobrancas,
   type Assinante,
@@ -111,12 +110,11 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
   const filtroForma = primeiro(params.forma);
   const filtroSituacao = primeiro(params.situacao);
 
-  const [resumo, movimento, assinantes, cobrancas, divergencias] = await Promise.all([
+  const [resumo, movimento, assinantes, cobrancas] = await Promise.all([
     obterResumoCobrancas(),
     obterMovimentoMes(),
     listarAssinantes(),
     listarCobrancas(60),
-    listarDivergenciasAssinaturas(),
   ]);
 
   const atencao = assinantes.filter(precisaAtencao);
@@ -284,44 +282,6 @@ export default async function AdminAssinaturasPage({ searchParams }: { searchPar
         descricao="Cartão e Pix dos últimos 60 dias, num histórico só. Cartão registrado a partir de 07/12/2026 (cada tentativa no PagBank); Pix com todo o histórico da Efí."
       >
         {cobrancas.length === 0 ? <Vazio texto="Nenhuma cobrança no período." /> : <ListaCobrancas itens={cobrancas} />}
-      </Secao>
-
-      <Secao
-        titulo="Conferência usuarios × assinaturas"
-        descricao="Migração para a tabela assinaturas (fase 2): onde o que os fluxos gravam em usuarios não bate com a assinatura viva do cliente. Vazia = as duas tabelas estão iguais."
-        icone={divergencias.length > 0}
-      >
-        {divergencias.length === 0 ? (
-          <Vazio texto="Nenhuma divergência. ✅" />
-        ) : (
-          <ul className="divide-y divide-gray-100 border-t border-gray-100">
-            {divergencias.map((d) => (
-              <li key={`${d.usuarioId}-${d.campo}`}>
-                <Link
-                  href={`/admin/usuarios/${d.usuarioId}`}
-                  className="flex cursor-pointer items-center gap-3 px-5 py-3 transition hover:bg-gray-50 active:scale-[0.99]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">
-                      {d.nome ?? `Usuário #${d.usuarioId}`}
-                      {d.contaInterna && <span className="ml-2 text-xs font-normal text-gray-400">(conta interna)</span>}
-                    </p>
-                    <p className="truncate text-xs text-gray-500">{d.campo}</p>
-                  </div>
-                  <div className="shrink-0 text-right text-xs">
-                    <p>
-                      <span className="text-gray-400">usuarios:</span> <span className="font-medium">{d.emUsuarios ?? "—"}</span>
-                    </p>
-                    <p>
-                      <span className="text-gray-400">assinaturas:</span> <span className="font-medium">{d.emAssinaturas ?? "—"}</span>
-                    </p>
-                  </div>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
       </Secao>
     </div>
   );

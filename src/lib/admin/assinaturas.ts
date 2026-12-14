@@ -107,7 +107,7 @@ export interface ResumoCobrancas {
   emTeste: number;
   /** Receita mensal contratada: soma dos planos de quem está ativo. */
   mrrCentavos: number;
-  /** Tudo sai de cobrancas (histórico único: cartão gravado pelo n8n, Pix espelhado de cobrancas_pix). */
+  /** Tudo sai de cobrancas (histórico único de cartão e Pix, gravado pelos fluxos do n8n). */
   recebidoPixMesCentavos: number;
   pagamentosPixMes: number;
   recebidoCartaoMesCentavos: number;
@@ -226,8 +226,8 @@ export interface Cobranca {
 
 /**
  * Histórico único de cobranças (cartão e Pix) dos últimos `dias` dias, pela criação ou pelo
- * vencimento. Cartão: gravado pelo n8n a cada tentativa no PagBank desde 07/12/2026. Pix:
- * espelhado de cobrancas_pix por trigger (migration 0013), com o histórico anterior.
+ * vencimento. Cartão: gravado pelo n8n a cada tentativa no PagBank desde 07/12/2026. Pix: gravado
+ * direto pelos fluxos da Efí desde 14/12/2026 (antes, espelhado de cobrancas_pix, migrations 0013/0020).
  */
 export async function listarCobrancas(dias = 60): Promise<Cobranca[]> {
   await exigirAdmin();
@@ -245,31 +245,5 @@ export async function listarCobrancas(dias = 60): Promise<Cobranca[]> {
          OR c.vencimento >= ${HOJE} - $1::int
       ORDER BY COALESCE(c.paga_em, c.created_at) DESC, c.id DESC`,
     [dias]
-  );
-}
-
-export interface DivergenciaAssinatura {
-  usuarioId: number;
-  nome: string | null;
-  contaInterna: boolean;
-  campo: string;
-  emUsuarios: string | null;
-  emAssinaturas: string | null;
-}
-
-/**
- * Onde usuarios (o que os fluxos do n8n gravam hoje) e a assinatura viva não batem — view
- * v_assinaturas_divergencias, migration 0011. Fica vazia depois de sincronizar_assinaturas();
- * volta a ter linhas quando um fluxo muda usuarios sem mudar assinaturas (fase 2 da migração).
- */
-export async function listarDivergenciasAssinaturas(): Promise<DivergenciaAssinatura[]> {
-  await exigirAdmin();
-
-  return query<DivergenciaAssinatura>(
-    `SELECT d.usuario_id AS "usuarioId", u.nome, COALESCE(u.conta_interna, false) AS "contaInterna",
-            d.campo, d.em_usuarios AS "emUsuarios", d.em_assinaturas AS "emAssinaturas"
-       FROM bora_mei_core.v_assinaturas_divergencias d
-       LEFT JOIN bora_mei_core.usuarios u ON u.id = d.usuario_id
-      ORDER BY u.conta_interna, u.nome, d.campo`
   );
 }

@@ -18,11 +18,11 @@ const ORIGEM = 'bora_mei_core';
 const SANDBOX = 'bora_mei_sandbox';
 
 // tabelas que o checkout lê/grava (direto ou pelas pontes)
-const TABELAS = ['usuarios', 'planos', 'campanhas', 'assinaturas', 'metodos_pagamento', 'cobrancas', 'cobrancas_pix', 'mei_profiles'];
+const TABELAS = ['usuarios', 'planos', 'campanhas', 'assinaturas', 'metodos_pagamento', 'cobrancas', 'mei_profiles', 'guias_enviadas'];
 // só estas levam os dados junto (catálogo)
 const COM_DADOS = ['planos', 'campanhas'];
 // na ordem de dependência
-const VIEWS = ['v_assinatura_viva', 'v_assinatura_esperada', 'v_assinaturas_divergencias', 'v_assinatura_cliente'];
+const VIEWS = ['v_assinatura_viva', 'v_assinatura_cliente'];
 
 try {
   process.loadEnvFile(path.resolve(import.meta.dirname, '..', '.env'));

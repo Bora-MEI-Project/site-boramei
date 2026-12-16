@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import { PAGAMENTOS_SANDBOX, URL_CHECKOUT } from '@/lib/pagamentos';
 import { isPlanoId } from '@/lib/planos';
 import { buscarCampanhaValida, normalizarCodigoCampanha, registrarUsoCampanha } from '@/lib/campanhas';
+import { contaJaExiste } from '@/lib/checkoutConta';
+import { consumirTentativas, ipDoCliente, respostaBloqueada } from '@/lib/rateLimit';
 
 interface ClienteCheckoutBody {
   nome: string;
@@ -124,6 +126,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { sucesso: false, mensagem: 'Este link promocional não é válido ou expirou.' },
       { status: 400 }
     );
+  }
+
+  // Checkout público é só para conta nova: quem já tem cadastro paga logado, em /assinatura.
+  // Limite de tentativas: a resposta revela o e-mail mascarado de quem tem esse CPF/WhatsApp.
+  const ip = ipDoCliente(request);
+  const regras = [{ chave: `checkout:cpf:${cliente.cpf}`, limite: 10 }];
+  if (ip) regras.push({ chave: `checkout:ip:${ip}`, limite: 30 });
+  const limite = await consumirTentativas(regras);
+  if (limite.bloqueado) {
+    const { corpo, init } = respostaBloqueada(limite.esperarSegundos);
+    return NextResponse.json(corpo, init);
+  }
+
+  const conta = await contaJaExiste(cliente);
+  if (!conta.ok) {
+    return NextResponse.json({ sucesso: false, codigo: conta.codigo, mensagem: conta.mensagem });
   }
 
   const senha_hash = await bcrypt.hash(senha, 10);

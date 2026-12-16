@@ -679,9 +679,16 @@ export default function CheckoutForm({ campanha }: CheckoutFormProps) {
                     <p>{pagamentoErro}</p>
                   </div>
 
+                  {erroCodigo === "CONTA_EXISTENTE" && (
+                    <Link href="/login" className="self-start text-sm font-semibold text-brand-purple hover:underline">
+                      Entrar na minha conta →
+                    </Link>
+                  )}
+
                   {(erroCodigo === "EMAIL_DUPLICADO" ||
                     erroCodigo === "CPF_DUPLICADO" ||
-                    erroCodigo === "WHATSAPP_DUPLICADO") && (
+                    erroCodigo === "WHATSAPP_DUPLICADO" ||
+                    erroCodigo === "DADOS_DIVERGENTES") && (
                     <a
                       href={`https://wa.me/558186195043?text=${encodeURIComponent("Olá, já tenho cadastro no BoraMEI e preciso de ajuda!")}`}
                       className="self-start text-sm font-semibold text-brand-purple hover:underline"

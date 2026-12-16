@@ -46,7 +46,7 @@ export interface Assinante {
   pixEmAberto: boolean;
   /** Conta da equipe ou de teste: aparece na lista, mas não entra em números nem pendências. */
   contaInterna: boolean;
-  /** Última recusa de cobrança no cartão ("DD/MM/YYYY") e o motivo que o PagBank deu. */
+  /** Última cobrança que falhou ("DD/MM/YYYY": cartão recusado ou Pix Automático não debitado) e o motivo; nulo se houve pagamento depois. */
   ultimaFalha: string | null;
   motivoFalha: string | null;
   /** Fim do teste grátis ("YYYY-MM-DD") e quantos dias faltam (negativo = já terminou). */
@@ -90,8 +90,13 @@ export async function listarAssinantes(): Promise<Assinante[]> {
                 WHERE c.assinatura_id = v.assinatura_id AND c.metodo = 'pix' AND c.origem IN ('checkout', 'renovacao')
                   AND c.status = 'pendente' AND c.created_at > NOW() - INTERVAL '48 hours') AS "pixEmAberto",
        v.conta_interna AS "contaInterna",
-       to_char(v.ultima_falha_cobranca, 'DD/MM/YYYY') AS "ultimaFalha",
-       v.motivo_falha AS "motivoFalha",
+       -- falha só conta enquanto não houve pagamento depois dela (ex.: Pix Automático não debitado e pago depois pelo QR)
+       CASE WHEN v.ultima_falha_cobranca IS NOT NULL
+             AND (v.ultimo_pagamento IS NULL OR v.ultimo_pagamento < v.ultima_falha_cobranca)
+            THEN to_char(v.ultima_falha_cobranca, 'DD/MM/YYYY') END AS "ultimaFalha",
+       CASE WHEN v.ultima_falha_cobranca IS NOT NULL
+             AND (v.ultimo_pagamento IS NULL OR v.ultimo_pagamento < v.ultima_falha_cobranca)
+            THEN v.motivo_falha END AS "motivoFalha",
        to_char(v.trial_ate AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS "testeAte",
        ((v.trial_ate AT TIME ZONE 'America/Sao_Paulo')::date - ${HOJE})::int AS "diasTesteRestantes"
      FROM bora_mei_core.v_assinatura_cliente v

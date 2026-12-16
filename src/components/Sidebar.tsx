@@ -14,6 +14,7 @@ const VARIANTES = {
     itens: [
       { href: "/user", label: "Visão Geral", icon: LayoutDashboard },
       { href: "/financeiro", label: "Financeiro", icon: Wallet },
+      { href: "/assinatura", label: "Minha assinatura", icon: CreditCard },
       { href: "/seguranca", label: "Segurança", icon: ShieldCheck },
     ],
   },

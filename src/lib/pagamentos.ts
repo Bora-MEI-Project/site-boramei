@@ -21,8 +21,7 @@ const PUBLIC_KEY = (PAGAMENTOS_SANDBOX
 
 const N8N_BASE = "https://n8n.boramei.cloud/webhook";
 const SUFIXO_N8N = PAGAMENTOS_SANDBOX ? '-sandbox' : '';
-/** URL real do n8n — usada só pela rota interna /api/checkout (server-side), nunca chamada direto do navegador. */
-export const URL_CHECKOUT = `${N8N_BASE}/boramei-checkout${SUFIXO_N8N}`;
+// A URL do checkout do n8n não fica aqui (este arquivo vai para o navegador): ver src/lib/n8n.server.ts.
 const URL_STATUS = `${N8N_BASE}/boramei-status-pedido${SUFIXO_N8N}`;
 /** O checkout do navegador fala com a nossa API route, que hasheia a senha antes de repassar ao n8n. */
 const URL_CHECKOUT_PROXY = "/api/checkout";

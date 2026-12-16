@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUsuarioLogado } from '@/lib/auth';
 import { query } from '@/lib/db';
-import { URL_CHECKOUT } from '@/lib/pagamentos';
+import { chamarCheckoutN8n } from '@/lib/n8n.server';
 import { isPlanoId } from '@/lib/planos';
 import { buscarAssinaturaCliente } from '@/lib/assinaturaCliente';
 import { consumirTentativas, respostaBloqueada } from '@/lib/rateLimit';
@@ -87,10 +87,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // O WhatsApp é gravado com DDD + 9 + número (11 dígitos), como no checkout.
   const whatsapp = so(cadastro.whatsapp).replace(/^55(?=\d{10,11}$)/, '').replace(/^(\d{2})(\d{8})$/, '$19$2');
 
-  const n8nResponse = await fetch(URL_CHECKOUT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const n8nResponse = await chamarCheckoutN8n({
       plano: body.plano,
       metodo: body.metodo,
       turnstileToken: body.turnstileToken,
@@ -111,7 +108,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         idempotencyKey: body.idempotencyKey,
       }),
       trial_dias: 0,
-    }),
   });
 
   const data: unknown = await n8nResponse.json().catch(() => null);

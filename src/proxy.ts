@@ -6,7 +6,7 @@ import { getUsuarioLogado } from '@/lib/auth';
 // novas áreas do cliente forem criadas.
 // "/admin" só garante sessão logada aqui — a checagem de "é o admin mesmo"
 // (e-mail na allowlist) é feita dentro das próprias rotas/páginas de admin.
-const PROTECTED_ROUTES = ['/user', '/financeiro', '/seguranca', '/admin'];
+const PROTECTED_ROUTES = ['/user', '/financeiro', '/seguranca', '/assinatura', '/admin'];
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
@@ -31,6 +31,7 @@ export const config = {
     '/user', '/user/:path*',
     '/financeiro', '/financeiro/:path*',
     '/seguranca', '/seguranca/:path*',
+    '/assinatura', '/assinatura/:path*',
     '/admin', '/admin/:path*',
   ],
 };

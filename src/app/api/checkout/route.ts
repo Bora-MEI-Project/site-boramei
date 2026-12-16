@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { PAGAMENTOS_SANDBOX, URL_CHECKOUT } from '@/lib/pagamentos';
+import { PAGAMENTOS_SANDBOX } from '@/lib/pagamentos';
+import { chamarCheckoutN8n } from '@/lib/n8n.server';
 import { isPlanoId } from '@/lib/planos';
 import { buscarCampanhaValida, normalizarCodigoCampanha, registrarUsoCampanha } from '@/lib/campanhas';
+import { contaJaExiste } from '@/lib/checkoutConta';
+import { consumirTentativas, ipDoCliente, respostaBloqueada } from '@/lib/rateLimit';
 
 interface ClienteCheckoutBody {
   nome: string;
@@ -126,30 +129,42 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
+  // Checkout público é só para conta nova: quem já tem cadastro paga logado, em /assinatura.
+  // Limite de tentativas: a resposta revela o e-mail mascarado de quem tem esse CPF/WhatsApp.
+  const ip = ipDoCliente(request);
+  const regras = [{ chave: `checkout:cpf:${cliente.cpf}`, limite: 10 }];
+  if (ip) regras.push({ chave: `checkout:ip:${ip}`, limite: 30 });
+  const limite = await consumirTentativas(regras);
+  if (limite.bloqueado) {
+    const { corpo, init } = respostaBloqueada(limite.esperarSegundos);
+    return NextResponse.json(corpo, init);
+  }
+
+  const conta = await contaJaExiste(cliente);
+  if (!conta.ok) {
+    return NextResponse.json({ sucesso: false, codigo: conta.codigo, mensagem: conta.mensagem });
+  }
+
   const senha_hash = await bcrypt.hash(senha, 10);
 
   // Monta o corpo campo a campo, em vez de repassar o body inteiro: assim o
   // navegador não consegue injetar no n8n campos que só o servidor decide
   // (trial_dias, preço...).
-  const n8nResponse = await fetch(URL_CHECKOUT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      plano,
-      metodo,
-      turnstileToken: body.turnstileToken,
-      cliente: { ...cliente, senha_hash },
-      ...(metodo === 'cartao' && {
-        cardToken: body.cardToken,
-        titular: body.titular,
-        cpfTitular: body.cpfTitular,
-        idempotencyKey: body.idempotencyKey,
-      }),
-      // Sem cupom não há teste grátis: cobra na hora. O trial só existe por link de campanha
-      // (ex.: ?cupom=TESTE90); trial_dias vai sempre, para o n8n nunca decidir sozinho.
-      trial_dias: campanha ? campanha.trialDias : 0,
-      ...(campanha && { cupom: campanha.codigo }),
+  const n8nResponse = await chamarCheckoutN8n({
+    plano,
+    metodo,
+    turnstileToken: body.turnstileToken,
+    cliente: { ...cliente, senha_hash },
+    ...(metodo === 'cartao' && {
+      cardToken: body.cardToken,
+      titular: body.titular,
+      cpfTitular: body.cpfTitular,
+      idempotencyKey: body.idempotencyKey,
     }),
+    // Sem cupom não há teste grátis: cobra na hora. O trial só existe por link de campanha
+    // (ex.: ?cupom=TESTE90); trial_dias vai sempre, para o n8n nunca decidir sozinho.
+    trial_dias: campanha ? campanha.trialDias : 0,
+    ...(campanha && { cupom: campanha.codigo }),
   });
 
   const data: unknown = await n8nResponse.json().catch(() => null);

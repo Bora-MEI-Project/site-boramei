@@ -21,8 +21,7 @@ const PUBLIC_KEY = (PAGAMENTOS_SANDBOX
 
 const N8N_BASE = "https://n8n.boramei.cloud/webhook";
 const SUFIXO_N8N = PAGAMENTOS_SANDBOX ? '-sandbox' : '';
-/** URL real do n8n — usada só pela rota interna /api/checkout (server-side), nunca chamada direto do navegador. */
-export const URL_CHECKOUT = `${N8N_BASE}/boramei-checkout${SUFIXO_N8N}`;
+// A URL do checkout do n8n não fica aqui (este arquivo vai para o navegador): ver src/lib/n8n.server.ts.
 const URL_STATUS = `${N8N_BASE}/boramei-status-pedido${SUFIXO_N8N}`;
 /** O checkout do navegador fala com a nossa API route, que hasheia a senha antes de repassar ao n8n. */
 const URL_CHECKOUT_PROXY = "/api/checkout";
@@ -234,6 +233,57 @@ export async function processarCheckout({
       body: JSON.stringify(payload)
     });
 
+    return await lerRespostaPagamento(metodo, response);
+  } catch (error: any) {
+    return {
+      sucesso: false,
+      mensagem: error?.message || "Não foi possível falar com o servidor de pagamento."
+    };
+  }
+}
+
+export interface PagarAssinaturaParams {
+  plano: PlanoId;
+  metodo: 'cartao' | 'pix';
+  cartao?: CartaoData;
+  turnstileToken?: string;
+}
+
+/**
+ * Pagamento pela área do cliente (tela "Minha assinatura"): o cliente já está logado, então o
+ * cadastro vem do banco, no servidor (/api/assinatura/pagar). Só vão plano, forma e cartão.
+ */
+export async function pagarAssinatura({ plano, metodo, cartao, turnstileToken }: PagarAssinaturaParams): Promise<CheckoutResult> {
+  try {
+    let cartaoPayload = {};
+    if (metodo === 'cartao') {
+      if (!cartao) throw new Error("Preencha os dados do cartão.");
+      cartaoPayload = {
+        cardToken: await encryptCardData(cartao),
+        titular: normalizarTitular(cartao.nome),
+        cpfTitular: cartao.cpf.replace(/\D/g, ""),
+        idempotencyKey: obterChave(),
+      };
+    }
+
+    const response = await fetch("/api/assinatura/pagar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plano, metodo, turnstileToken, ...cartaoPayload })
+    });
+
+    return await lerRespostaPagamento(metodo, response);
+  } catch (error) {
+    return {
+      sucesso: false,
+      mensagem: (error instanceof Error && error.message) || "Não foi possível falar com o servidor de pagamento."
+    };
+  }
+}
+
+/** Interpreta a resposta do checkout (n8n, via /api/checkout ou /api/assinatura/pagar). */
+async function lerRespostaPagamento(metodo: 'cartao' | 'pix', response: Response): Promise<CheckoutResult> {
+  {
     const data = primeiroItem(await response.json());
 
     if (!response.ok) {
@@ -306,12 +356,6 @@ export async function processarCheckout({
 
     renovarChave();            // ← aprovado: encerrou, não reaproveitar
     return { sucesso: true, cardStatus: 'aprovado' };
-
-  } catch (error: any) {
-    return {
-      sucesso: false,
-      mensagem: error?.message || "Não foi possível falar com o servidor de pagamento."
-    };
   }
 }
 

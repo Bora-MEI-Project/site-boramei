@@ -364,7 +364,7 @@ function ListaAssinantes({ itens }: { itens: Assinante[] }) {
               </div>
               {a.ultimaFalha && (
                 <p className="mt-1 truncate text-xs text-red-600">
-                  Cartão recusado em {a.ultimaFalha}
+                  {a.forma === "cartao" ? "Cartão recusado" : "Cobrança não paga"} em {a.ultimaFalha}
                   {a.motivoFalha ? `: ${a.motivoFalha}` : ""}
                 </p>
               )}

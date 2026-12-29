@@ -12,9 +12,15 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const TITULO = "BoraMEI | Assistente de IA para MEI no WhatsApp";
+const DESCRICAO =
+  "Simplifique a rotina do seu MEI pelo WhatsApp. Gere guias DAS, receba lembretes e faça a declaração anual. Planos a partir de R$ 9,90 por mês.";
+
 export const metadata: Metadata = {
-  title: "BoraMEI | Simplifique sua gestão",
-  description: "A plataforma mais simples para gerenciamento de negócio MEI.",
+  metadataBase: new URL("https://boramei.cloud"),
+  title: TITULO,
+  description: DESCRICAO,
+  openGraph: { title: TITULO, description: DESCRICAO, siteName: "BoraMEI", locale: "pt_BR", type: "website", images: ["/logo-slogan.png"] },
 };
 
 export default function RootLayout({

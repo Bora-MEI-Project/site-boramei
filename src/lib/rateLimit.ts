@@ -5,6 +5,24 @@ import { pool } from './db';
 export interface RegraLimite {
   chave: string;
   limite: number;
+  /** Tamanho da janela em segundos (padrão: 10 minutos). */
+  janelaSegundos?: number;
+}
+
+/**
+ * Limites de tentativas de pagamento no CARTÃO (checkout e "Minha assinatura").
+ * Contra teste de cartão roubado: quem testa cartões faz várias tentativas seguidas no plano mais
+ * barato, trocando e-mail e cartão (caso de 20/12/2026). Janela de 1 hora, contando por IP, por
+ * e-mail, por CPF do cadastro, por CPF do titular do cartão e um teto geral do site.
+ */
+export function regrasCartao(d: { ip: string | null; email?: string; cpf?: string; cpfTitular?: string }): RegraLimite[] {
+  const HORA = 60 * 60;
+  const regras: RegraLimite[] = [{ chave: 'cartao:geral', limite: 40, janelaSegundos: HORA }];
+  if (d.ip) regras.push({ chave: `cartao:ip:${d.ip}`, limite: 3, janelaSegundos: HORA });
+  if (d.email) regras.push({ chave: `cartao:email:${d.email.toLowerCase()}`, limite: 3, janelaSegundos: HORA });
+  if (d.cpf) regras.push({ chave: `cartao:cpf:${d.cpf}`, limite: 3, janelaSegundos: HORA });
+  if (d.cpfTitular) regras.push({ chave: `cartao:titular:${d.cpfTitular}`, limite: 3, janelaSegundos: HORA });
+  return regras;
 }
 
 export interface ResultadoLimite {
@@ -69,7 +87,7 @@ export async function consumirTentativas(regras: RegraLimite[]): Promise<Resulta
                     CEIL(EXTRACT(EPOCH FROM (
                       janela_inicio + make_interval(secs => $2::int) - NOW()
                     )))::int AS esperar_segundos`,
-        [regra.chave, JANELA_SEGUNDOS]
+        [regra.chave, regra.janelaSegundos ?? JANELA_SEGUNDOS]
       );
 
       const linha = rows[0];

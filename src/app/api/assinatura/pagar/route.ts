@@ -4,7 +4,7 @@ import { query } from '@/lib/db';
 import { chamarCheckoutN8n } from '@/lib/n8n.server';
 import { isPlanoId } from '@/lib/planos';
 import { buscarAssinaturaCliente } from '@/lib/assinaturaCliente';
-import { consumirTentativas, respostaBloqueada } from '@/lib/rateLimit';
+import { consumirTentativas, ipDoCliente, regrasCartao, respostaBloqueada } from '@/lib/rateLimit';
 
 /**
  * Pagamento da assinatura pela área do cliente (tela "Minha assinatura").
@@ -82,6 +82,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       sucesso: false,
       mensagem: 'Seu cadastro está incompleto (e-mail ou CPF). Fale com a gente em contato@boramei.cloud.',
     });
+  }
+
+  // Cartão: mesmos limites do checkout público (contra teste de cartão roubado).
+  if (body.metodo === 'cartao') {
+    const limiteCartao = await consumirTentativas(
+      regrasCartao({ ip: ipDoCliente(request), email: cadastro.email, cpf: so(cadastro.cpf), cpfTitular: so(body.cpfTitular ?? null) || undefined })
+    );
+    if (limiteCartao.bloqueado) {
+      const { corpo, init } = respostaBloqueada(limiteCartao.esperarSegundos);
+      return NextResponse.json(corpo, init);
+    }
   }
 
   // O WhatsApp é gravado com DDD + 9 + número (11 dígitos), como no checkout.

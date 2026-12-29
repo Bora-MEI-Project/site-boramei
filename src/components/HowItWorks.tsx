@@ -1,62 +1,38 @@
+import { WHATSAPP_EXIBICAO, WHATSAPP_LINK } from "@/lib/contato";
+
+const PASSOS = [
+  { titulo: "Chame a BoraMEI no WhatsApp", texto: `${WHATSAPP_EXIBICAO}.` },
+  { titulo: "Faça seu cadastro", texto: "Informe o CNPJ do seu MEI na própria conversa." },
+  { titulo: "Escolha seu plano", texto: "Básico ou Essencial, com pagamento por Pix ou cartão de crédito." },
+  { titulo: "Comece a usar", texto: "Gere sua guia, receba os lembretes e use os recursos do seu plano." },
+];
+
 export default function HowItWorks() {
   return (
-    <section className="bg-brand-bgLight py-20 px-6">
+    <section id="como-funciona" className="scroll-mt-20 bg-white py-20 px-6">
       <div className="max-w-7xl mx-auto text-center">
-        {/* Título e Subtítulo da Seção */}
-        <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-          Como funciona na prática?
-        </h2>
-        <p className="text-gray-500 max-w-2xl mx-auto mb-16 text-lg">
-          Três passos simples para automatizar sua rotina administrativa.
-        </p>
+        <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-12">Começar é simples</h2>
 
-        {/* Grade de Passos */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-12 md:gap-8 relative">
+        <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+          {PASSOS.map((p, i) => (
+            <li key={p.titulo} className="flex flex-col items-center text-center">
+              <span className="w-12 h-12 rounded-full bg-brand-purple/10 text-brand-purple font-bold flex items-center justify-center text-lg mb-5">
+                {i + 1}
+              </span>
+              <h3 className="text-lg font-bold text-gray-900 mb-2">{p.titulo}</h3>
+              <p className="text-gray-600 leading-relaxed max-w-xs">{p.texto}</p>
+            </li>
+          ))}
+        </ol>
 
-          {/* Linha conectora entre os passos (apenas desktop) */}
-          <div className="hidden md:block absolute top-6 left-[16.5%] right-[16.5%] h-0.5 bg-gradient-to-r from-brand-purple/30 via-brand-green/30 to-brand-green/50 -z-10"></div>
-
-          {/* Passo 1 */}
-          <div className="flex flex-col items-center text-center relative">
-            {/* O círculo roxo ganha ainda mais destaque com o fundo cinza de trás */}
-            <div className="relative z-10 w-12 h-12 rounded-full bg-brand-purple/10 text-brand-purple font-bold flex items-center justify-center text-lg mb-6 shadow-sm ring-8 ring-brand-bgLight">
-              1
-            </div>
-            <h3 className="text-xl font-bold text-gray-900 mb-3">
-              Cadastre-se
-            </h3>
-            <p className="text-gray-500 text-base leading-relaxed max-w-xs">
-              Inicie uma conversa no WhatsApp e faça um cadastro rápido em menos de 2 minutos.
-            </p>
-          </div>
-
-          {/* Passo 2 */}
-          <div className="flex flex-col items-center text-center relative">
-            <div className="relative z-10 w-12 h-12 rounded-full bg-brand-green/10 text-brand-green font-bold flex items-center justify-center text-lg mb-6 shadow-sm ring-8 ring-brand-bgLight">
-              2
-            </div>
-            <h3 className="text-xl font-bold text-gray-900 mb-3">
-              Envie seu CNPJ
-            </h3>
-            <p className="text-gray-500 text-base leading-relaxed max-w-xs">
-              Basta informar seu CNPJ para que a IA se conecte aos sistemas oficiais com segurança.
-            </p>
-          </div>
-
-          {/* Passo 3 */}
-          <div className="flex flex-col items-center text-center relative">
-            <div className="relative z-10 w-12 h-12 rounded-full bg-brand-green text-white font-bold flex items-center justify-center text-lg mb-6 shadow-md shadow-green-500/20 ring-8 ring-brand-bgLight">
-              ✓
-            </div>
-            <h3 className="text-xl font-bold text-gray-900 mb-3">
-              Receba Auxílio
-            </h3>
-            <p className="text-gray-500 text-base leading-relaxed max-w-xs">
-              Pronto! Peça sua guia mensal e receba o código Pix para pagamento imediato ou declare sua renda anual e muito mais!
-            </p>
-          </div>
-
-        </div>
+        <a
+          href={WHATSAPP_LINK}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-12 inline-flex items-center justify-center bg-brand-purple hover:bg-opacity-90 text-white font-bold px-8 py-4 rounded-full transition-all duration-200 shadow-lg shadow-purple-200 active:scale-95 cursor-pointer"
+        >
+          Começar pelo WhatsApp
+        </a>
       </div>
     </section>
   );

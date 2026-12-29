@@ -5,7 +5,7 @@ import { chamarCheckoutN8n } from '@/lib/n8n.server';
 import { isPlanoId } from '@/lib/planos';
 import { buscarCampanhaValida, normalizarCodigoCampanha, registrarUsoCampanha } from '@/lib/campanhas';
 import { contaJaExiste } from '@/lib/checkoutConta';
-import { consumirTentativas, ipDoCliente, respostaBloqueada } from '@/lib/rateLimit';
+import { consumirTentativas, ipDoCliente, regrasCartao, respostaBloqueada } from '@/lib/rateLimit';
 
 interface ClienteCheckoutBody {
   nome: string;
@@ -143,6 +143,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const conta = await contaJaExiste(cliente);
   if (!conta.ok) {
     return NextResponse.json({ sucesso: false, codigo: conta.codigo, mensagem: conta.mensagem });
+  }
+
+  // Cartão: no máximo 3 tentativas por hora por IP, e-mail, CPF e CPF do titular (contra teste de cartão roubado).
+  if (metodo === 'cartao') {
+    const limiteCartao = await consumirTentativas(
+      regrasCartao({ ip, email: cliente.email, cpf: cliente.cpf, cpfTitular: digitos(body.cpfTitular) || undefined })
+    );
+    if (limiteCartao.bloqueado) {
+      const { corpo, init } = respostaBloqueada(limiteCartao.esperarSegundos);
+      return NextResponse.json(corpo, init);
+    }
   }
 
   const senha_hash = await bcrypt.hash(senha, 10);

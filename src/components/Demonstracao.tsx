@@ -10,9 +10,9 @@ const CARDS = [
 // Capturas reais de uma conversa de teste (29/12/2026), sem CNPJ, Pix ou QR Code.
 // shortcut: sem o vídeo de 25–35 s do manual; quando gravarem, entra no lugar das capturas (controls, preload="none", poster, legenda).
 const CAPTURAS = [
-  { src: "/demo/1-pedido.webp", w: 500, h: 54, legenda: "Envie uma mensagem e solicite sua guia", alt: "Mensagem no WhatsApp pedindo a guia DAS para a BoraMEI" },
-  { src: "/demo/2-guia.webp", w: 520, h: 135, legenda: "Receba a guia em PDF na conversa", alt: "PDF da guia do MEI (DAS) enviado pela BoraMEI no WhatsApp" },
-  { src: "/demo/3-resposta.webp", w: 750, h: 132, legenda: "Confira o retorno da ferramenta", alt: "Resposta da BoraMEI com o valor e o vencimento da guia" },
+  { src: "/demo/1-pedido.webp", w: 520, h: 64, legenda: "Envie uma mensagem e solicite sua guia", alt: "Mensagem no WhatsApp pedindo a guia DAS para a BoraMEI" },
+  { src: "/demo/2-guia.webp", w: 480, h: 138, legenda: "Receba a guia em PDF na conversa", alt: "PDF da guia do MEI (DAS) enviado pela BoraMEI no WhatsApp" },
+  { src: "/demo/3-resposta.webp", w: 740, h: 250, legenda: "Confira o retorno da ferramenta", alt: "Resposta da BoraMEI com o valor e o vencimento da guia" },
 ];
 
 export default function Demonstracao() {
@@ -30,7 +30,8 @@ export default function Demonstracao() {
               <p className="mb-2 font-semibold text-gray-900">
                 <span className="text-brand-purple">0{i + 1}</span> {c.legenda}
               </p>
-              <Image src={c.src} alt={c.alt} width={c.w} height={c.h} className="w-full h-auto rounded-2xl shadow-md" style={{ maxWidth: c.w }} />
+              {/* unoptimized: já é WebP sem perda; a recompressão do next/image borrava o texto */}
+              <Image unoptimized src={c.src} alt={c.alt} width={c.w} height={c.h} className="w-full h-auto rounded-2xl shadow-md" style={{ maxWidth: c.w }} />
             </li>
           ))}
         </ol>

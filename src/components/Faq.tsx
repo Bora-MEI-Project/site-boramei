@@ -1,3 +1,6 @@
+import { WHATSAPP_LINK } from "@/lib/contato";
+import { BTN, CONTEUDO, EYEBROW, H2, SECAO_BRANCA, TEXTO } from "./estilo";
+
 // Só respostas confirmadas no manual (seção 1). Itens pendentes da seção 9 (fidelidade, dia da cobrança,
 // limite de notas, IA 24h) não entram até a equipe confirmar.
 const PERGUNTAS: [string, string][] = [
@@ -20,17 +23,23 @@ const PERGUNTAS: [string, string][] = [
 
 export default function Faq() {
   return (
-    <section id="duvidas" className="scroll-mt-20 bg-white py-20 px-6">
-      <div className="max-w-3xl mx-auto">
-        <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-10 text-center">Perguntas frequentes</h2>
-        <div className="divide-y divide-gray-200 border-y border-gray-200">
+    <section id="duvidas" className={SECAO_BRANCA}>
+      <div className={`${CONTEUDO} grid grid-cols-1 gap-10 md:grid-cols-[0.85fr_1.15fr] md:gap-12`}>
+        <div>
+          <span className={EYEBROW}>Perguntas frequentes</span>
+          <h2 className={H2}>Quer entender melhor antes de começar?</h2>
+          <p className={`mt-4 mb-6 ${TEXTO}`}>Tire as dúvidas mais comuns sobre a ferramenta, a assinatura e os próximos passos.</p>
+          <a href={WHATSAPP_LINK} target="_blank" rel="noopener noreferrer" className={BTN}>Falar com a BoraMEI</a>
+        </div>
+
+        <div className="divide-y divide-[#e3dbe9] border-y border-[#e3dbe9]">
           {PERGUNTAS.map(([p, r]) => (
             <details key={p} className="group py-4">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-semibold text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple rounded">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-bold text-[#201333] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple rounded">
                 {p}
                 <span aria-hidden className="text-brand-purple text-xl transition-transform group-open:rotate-45">+</span>
               </summary>
-              <p className="mt-3 text-gray-600 leading-relaxed">{r}</p>
+              <p className={`mt-2 text-sm ${TEXTO}`}>{r}</p>
             </details>
           ))}
         </div>

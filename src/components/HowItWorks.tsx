@@ -1,4 +1,5 @@
 import { WHATSAPP_EXIBICAO, WHATSAPP_LINK } from "@/lib/contato";
+import { BTN, CONTEUDO, EYEBROW, H2, INTRO, NUM, SECAO_BRANCA, TEXTO, num } from "./estilo";
 
 const PASSOS = [
   { titulo: "Chame a BoraMEI no WhatsApp", texto: `${WHATSAPP_EXIBICAO}.` },
@@ -9,28 +10,25 @@ const PASSOS = [
 
 export default function HowItWorks() {
   return (
-    <section id="como-funciona" className="scroll-mt-20 bg-white py-20 px-6">
-      <div className="max-w-7xl mx-auto text-center">
-        <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-12">Começar é simples</h2>
+    <section id="como-funciona" className={SECAO_BRANCA}>
+      <div className={CONTEUDO}>
+        <div className={INTRO}>
+          <span className={EYEBROW}>Como começar</span>
+          <h2 className={H2}>Começar é simples</h2>
+          <p className={`mt-3 text-lg ${TEXTO}`}>Uma experiência pensada para quem já usa o WhatsApp no dia a dia.</p>
+        </div>
 
-        <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+        <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {PASSOS.map((p, i) => (
-            <li key={p.titulo} className="flex flex-col items-center text-center">
-              <span className="w-12 h-12 rounded-full bg-brand-purple/10 text-brand-purple font-bold flex items-center justify-center text-lg mb-5">
-                {i + 1}
-              </span>
-              <h3 className="text-lg font-bold text-gray-900 mb-2">{p.titulo}</h3>
-              <p className="text-gray-600 leading-relaxed max-w-xs">{p.texto}</p>
+            <li key={p.titulo} className="border-t-[3px] border-[#bba3de] pt-4">
+              <span className={NUM}>{num(i)}</span>
+              <h3 className="mt-3 mb-2 text-lg font-bold text-[#201333]">{p.titulo}</h3>
+              <p className={`text-sm ${TEXTO}`}>{p.texto}</p>
             </li>
           ))}
         </ol>
 
-        <a
-          href={WHATSAPP_LINK}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-12 inline-flex items-center justify-center bg-brand-purple hover:bg-opacity-90 text-white font-bold px-8 py-4 rounded-full transition-all duration-200 shadow-lg shadow-purple-200 active:scale-95 cursor-pointer"
-        >
+        <a href={WHATSAPP_LINK} target="_blank" rel="noopener noreferrer" className={`mt-10 ${BTN}`}>
           Começar pelo WhatsApp
         </a>
       </div>

@@ -1,22 +1,24 @@
+import { CONTEUDO, EYEBROW, H2, NUM, SECAO_BRANCA, TEXTO } from "./estilo";
+
 export default function About() {
   return (
-    <section id="sobre" className="scroll-mt-20 bg-white py-20 px-6">
-      <div className="max-w-3xl mx-auto text-center">
-        <span className="text-brand-purple font-bold text-sm uppercase tracking-wider block mb-3">Sobre a BoraMEI</span>
-        <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-6 leading-tight">Tecnologia para a vida real de quem empreende</h2>
-        <p className="text-gray-600 text-lg leading-relaxed">
-          A BoraMEI nasceu para aproximar a tecnologia da rotina de quem empreende. Atender clientes, vender e cuidar das obrigações faz parte do dia a dia do MEI, e nossa proposta é tornar essas tarefas mais práticas, com um assistente inteligente no WhatsApp e planos acessíveis. A BoraMEI é um produto da MN Software, liderada por Yuri Matos, sócio e CEO.
-        </p>
+    <section id="sobre" className={SECAO_BRANCA}>
+      <div className={`${CONTEUDO} grid grid-cols-1 items-center gap-10 md:grid-cols-[1.15fr_0.85fr]`}>
+        <div>
+          <span className={EYEBROW}>Sobre a BoraMEI</span>
+          <h2 className={H2}>Tecnologia para a vida real de quem empreende</h2>
+          <p className={`mt-5 text-lg ${TEXTO}`}>
+            A BoraMEI nasceu para aproximar a tecnologia da rotina de quem empreende. Atender clientes, vender e cuidar das obrigações faz parte do dia a dia do MEI, e nossa proposta é tornar essas tarefas mais práticas, com um assistente inteligente no WhatsApp e planos acessíveis.
+          </p>
+          <p className={`mt-4 ${TEXTO}`}>A BoraMEI é um produto da MN Software.</p>
+          <p className="mt-5 font-bold text-[#201333]">Converse. Resolva. Cresça.</p>
+        </div>
 
-        <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 gap-6 text-left">
-          <div className="rounded-2xl bg-brand-bgLight border border-gray-100 p-6">
-            <p className="font-bold text-gray-900">Suporte humano</p>
-            <p className="text-gray-600 mt-1">De segunda a sexta, das 9h às 17h.</p>
-          </div>
-          <div className="rounded-2xl bg-brand-bgLight border border-gray-100 p-6">
-            <p className="font-bold text-gray-900">Planos a partir de R$ 9,90/mês</p>
-            <p className="text-gray-600 mt-1">Pix ou cartão de crédito.</p>
-          </div>
+        {/* shortcut: sem foto do Yuri até a BoraMEI enviar uma autorizada (proposta Hagile) */}
+        <div className="grid place-items-center rounded-[22px] border border-[#e6dfee] bg-[#f1ebf8] p-10 text-center">
+          <span className={NUM}>YM</span>
+          <h3 className="mt-4 text-xl font-bold text-[#201333]">Yuri Matos</h3>
+          <p className={`mt-1 ${TEXTO}`}>Sócio e CEO da MN Software</p>
         </div>
       </div>
     </section>

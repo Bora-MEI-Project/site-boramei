@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Script from "next/script";
+import { WHATSAPP_LINK } from "@/lib/contato";
 import Navbar from "@/components/Navbar";
 import Hero from "@/components/Hero";
 import Demonstracao from "@/components/Demonstracao";
@@ -37,6 +38,12 @@ export default function Home() {
         <ChamadaFinal />
       </main>
       <Footer />
+      {/* Barra fixa no celular com a chamada principal (proposta visual Hagile) */}
+      <div className="md:hidden sticky bottom-0 z-40 border-t border-gray-200 bg-white px-4 pt-2 pb-3">
+        <a href={WHATSAPP_LINK} target="_blank" rel="noopener noreferrer" className="flex w-full justify-center rounded-full bg-brand-purple py-3.5 font-bold text-white active:scale-95 cursor-pointer">
+          Conhecer a BoraMEI
+        </a>
+      </div>
       {/* Pixel da Meta só na página pública (anúncios caem aqui); painel e admin ficam de fora. */}
       <Script id="meta-pixel" strategy="afterInteractive">
         {`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','1481258100784174');fbq('track','PageView');`}

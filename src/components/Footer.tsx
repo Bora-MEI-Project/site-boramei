@@ -14,7 +14,12 @@ export default function Footer() {
         <div className="md:col-span-5 flex flex-col max-w-sm">
           <img src="/logo-com-nome.svg" alt="BoraMEI" width={125} height={40} className="h-10 w-auto mb-4 self-start" />
           <p className="text-gray-600 text-sm leading-relaxed mb-6">BoraMEI — Assistente inteligente para microempreendedores</p>
-          <p className="text-gray-900 text-xs font-bold">BoraMEI é um produto da MN Software — CNPJ 47.187.762/0001-02 · © 2026</p>
+          <p className="text-gray-900 text-xs font-bold mb-2">BoraMEI é uma solução criada e mantida pela MN Software.</p>
+          <address className="not-italic text-gray-600 text-xs leading-relaxed">
+            MN SOFTWARE LTDA · CNPJ 47.187.762/0001-02<br />
+            Av. Marechal Mascarenhas de Morais, 2885 · Imbiribeira · Recife/PE · CEP 51150-003<br />
+            © 2026 MN Software. Todos os direitos reservados.
+          </address>
         </div>
 
         <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-8">
